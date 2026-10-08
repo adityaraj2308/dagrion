@@ -1,0 +1,58 @@
+{
+  "java": [
+    {
+      "suite": "io.dagrion.DomainTest",
+      "tests": 7,
+      "failures": 0,
+      "skipped": 0,
+      "cases": [
+        "rejectsUnknownAndDuplicateDependencies()",
+        "validatesDiamondAndIndependentBranches()",
+        "rejectsDuplicateKeys()",
+        "dependenciesRequireAllParents()",
+        "rejectsCycles()",
+        "legalTransitionsAndImmutableTerminalStates()",
+        "retryCalculationCapsExponent()"
+      ]
+    },
+    {
+      "suite": "io.dagrion.RetryAndValidationTest",
+      "tests": 9,
+      "failures": 0,
+      "skipped": 0,
+      "cases": [
+        "hugeBackoffIsCappedWithoutOverflow()",
+        "defaultSchedulingLimitsRemainBounded()",
+        "zeroJitterIsDeterministic()",
+        "failedAttemptsCanRetryButSuccessCannot()",
+        "jitterRejectsInvalidRandomSource()",
+        "unorderedDagStillValidates()",
+        "impossibleRetryWindowRejected()",
+        "jitterNeverExceedsCapAndHasUsefulSpread()",
+        "canonicalJsonSortsNestedInputKeys()"
+      ]
+    },
+    {
+      "suite": "io.dagrion.sdk.ClientTest",
+      "tests": 3,
+      "failures": 0,
+      "skipped": 0,
+      "cases": [
+        "leaseLossIsVisibleToHandler()",
+        "arbitraryHandlerTypesAreAcceptedAndDuplicatesRejected()",
+        "submissionCarriesStableKeyAndApiCredential()"
+      ]
+    }
+  ],
+  "python_sdk": {
+    "passed": 14
+  },
+  "script_readiness": {
+    "passed": 4
+  },
+  "integration": {
+    "scenarios_compiled": 32,
+    "scenarios_executed": 0,
+    "initialization_error": "Docker environment unavailable"
+  }
+}

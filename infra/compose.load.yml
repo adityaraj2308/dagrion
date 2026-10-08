@@ -1,0 +1,5 @@
+# Explicit benchmark-only override. Do not use these limits on a public deployment.
+services:
+  backend:
+    environment:
+      API_RATE_PER_MINUTE: '1000000'

@@ -1,0 +1,324 @@
+{
+  "uid": "dagrion",
+  "title": "Dagrion execution",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Workflows started",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_workflows_started",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Succeeded",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_workflows_succeeded",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failed",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_workflows_failed",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Active workers",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_active_workers",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Tasks dispatched",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 7,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_tasks_dispatched",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Completed tasks",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 7,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_tasks_completed",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Retries",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_retries",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Dead letters",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 14,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_dead_letters",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Lease expirations",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 14,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_lease_expirations",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Due workflows",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_due_workflows",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Pending outbox",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 21,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_pending_outbox",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Quarantined results",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 21,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_rejected_results",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Scheduling latency",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_scheduling_latency_seconds",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Queue latency",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 28,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_queue_latency_seconds",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Execution duration",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "dagrion_execution_latency_seconds",
+          "legendFormat": "{{quantile}}"
+        }
+      ]
+    }
+  ]
+}

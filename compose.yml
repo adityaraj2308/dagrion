@@ -1,0 +1,167 @@
+name: dagrion
+x-backend-env: &backend-env
+  DATABASE_URL: jdbc:postgresql://postgres:5432/dagrion
+  DB_USER: dagrion
+  DB_PASSWORD: ${DB_PASSWORD:?Run python3 scripts/init-env.py}
+  JWT_SECRET: ${JWT_SECRET:?Run python3 scripts/init-env.py}
+  WORKER_SECRET: ${WORKER_SECRET:?Run python3 scripts/init-env.py}
+  KAFKA_BOOTSTRAP: kafka:9092
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
+services:
+  postgres:
+    image: postgres:16.10-alpine
+    environment:
+      POSTGRES_USER: dagrion
+      POSTGRES_DB: dagrion
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U dagrion']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: [CMD-SHELL, '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list']
+      interval: 5s
+      timeout: 15s
+      start_period: 30s
+      retries: 30
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: [/bin/bash, /init/topics.sh]
+    volumes: [./infra/topics.sh:/init/topics.sh:ro]
+  backend:
+    build: {context: ., target: backend}
+    environment:
+      <<: *backend-env
+      SCHEDULER_ENABLED: 'false'
+    ports: ['127.0.0.1:8080:8080']
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck: &backend-health
+      test: [CMD, java, -cp, /app/health, Healthcheck, 'http://localhost:8080/actuator/health']
+      interval: 5s
+      timeout: 5s
+      start_period: 40s
+      retries: 30
+    restart: unless-stopped
+  scheduler:
+    build: {context: ., target: backend}
+    environment:
+      <<: *backend-env
+      SCHEDULER_ENABLED: 'true'
+      MESSAGING_ENABLED: 'false'
+    healthcheck: *backend-health
+    depends_on:
+      postgres: {condition: service_healthy}
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+  worker:
+    build: {context: ., target: worker}
+    environment: &worker-env
+      WORKER_ID: worker-01
+      WORKER_SECRET: ${WORKER_SECRET}
+      KAFKA_BOOTSTRAP: kafka:9092
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    stop_grace_period: 35s
+  worker-2:
+    build: {context: ., target: worker}
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-02
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    stop_grace_period: 35s
+  frontend:
+    build: dashboard
+    ports: ['127.0.0.1:3000:80']
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+  load-worker:
+    profiles: [load]
+    build: {context: ., target: worker}
+    environment:
+      WORKER_SECRET: ${WORKER_SECRET}
+      KAFKA_BOOTSTRAP: kafka:9092
+      BACKEND_URL: http://backend:8080
+      WORKER_CONCURRENCY: '32'
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    stop_grace_period: 35s
+
+  python-worker:
+    profiles: [python]
+    build:
+      context: .
+      dockerfile: workers/python/Dockerfile
+    environment:
+      WORKER_SECRET: ${WORKER_SECRET}
+      BACKEND_URL: http://backend:8080
+      KAFKA_BOOTSTRAP: kafka:9092
+    volumes: [python-data:/data]
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    stop_grace_period: 35s
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./.runtime/metrics_token:/run/secrets/metrics_token:ro
+    ports: ['127.0.0.1:9090:9090']
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+    ports: ['127.0.0.1:3001:3000']
+    volumes:
+      - ./.runtime/grafana_password:/run/secrets/grafana_password:ro
+      - ./infra/observability/grafana/datasources.yml:/etc/grafana/provisioning/datasources/default.yml:ro
+      - ./infra/observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/default.yml:ro
+      - ./infra/observability/grafana/dagrion.json:/var/lib/grafana/dashboards/dagrion.json:ro
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.133.0
+    command: [--config=/etc/otel.yml]
+    volumes: [./infra/observability/otel-collector.yml:/etc/otel.yml:ro]
+    depends_on: [tempo]
+    ports: ['127.0.0.1:13133:13133']
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:2.8.2
+    command: [-config.file=/etc/tempo.yml]
+    ports: ['127.0.0.1:3200:3200']
+    volumes: [./infra/observability/tempo.yml:/etc/tempo.yml:ro]
+
+volumes:
+  postgres-data:
+  kafka-data:
+  python-data:

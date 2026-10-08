@@ -1,0 +1,10 @@
+plugins {
+ id 'org.springframework.boot' version '3.5.6' apply false
+}
+subprojects {
+ apply plugin: 'java'
+ repositories { mavenCentral() }
+ java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+ tasks.withType(JavaCompile).configureEach { options.compilerArgs += '-parameters' }
+ tasks.withType(Test).configureEach { useJUnitPlatform() }
+}
