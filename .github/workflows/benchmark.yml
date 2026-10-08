@@ -1,1 +1,161 @@
+name: Dagrion Benchmarks
 
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  smoke:
+    name: Smoke benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record runner information
+        run: |
+          mkdir -p benchmark-results
+          {
+            echo "=== Git commit ==="
+            git rev-parse HEAD
+            echo
+            echo "=== CPU ==="
+            lscpu
+            echo
+            echo "=== Memory ==="
+            free -h
+            echo
+            echo "=== Disk ==="
+            df -h
+            echo
+            echo "=== Docker ==="
+            docker version
+            docker compose version
+          } > benchmark-results/runner-info.txt
+
+      - name: Create environment
+        run: python scripts/init-env.py
+
+      - name: Start Dagrion stack
+        timeout-minutes: 20
+        run: |
+          docker compose up --build -d
+          python scripts/verify_stack_ready.py
+
+      - name: Run smoke benchmark
+        timeout-minutes: 30
+        run: |
+          python scripts/load-test.py \
+            --workflows 100 \
+            --tasks 10 \
+            --workers 1 \
+            --output benchmark-results/smoke.json
+
+      - name: Save diagnostics
+        if: always()
+        run: |
+          docker compose ps -a > benchmark-results/compose-ps.txt 2>&1 || true
+          docker compose logs --no-color > benchmark-results/compose.log 2>&1 || true
+          docker stats --no-stream > benchmark-results/docker-stats.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dagrion-smoke-benchmark
+          retention-days: 14
+          path: benchmark-results/
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker compose --profile load down -v --remove-orphans --timeout 35 || true
+
+
+  benchmark:
+    name: Benchmark - ${{ matrix.workers }} workers
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [1, 5, 20]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record runner information
+        run: |
+          mkdir -p benchmark-results
+          {
+            echo "=== Git commit ==="
+            git rev-parse HEAD
+            echo
+            echo "=== Worker configuration ==="
+            echo "${{ matrix.workers }} workers"
+            echo
+            echo "=== CPU ==="
+            lscpu
+            echo
+            echo "=== Memory ==="
+            free -h
+            echo
+            echo "=== Disk ==="
+            df -h
+            echo
+            echo "=== Docker ==="
+            docker version
+            docker compose version
+          } > benchmark-results/runner-info-${{ matrix.workers }}.txt
+
+      - name: Create environment
+        run: python scripts/init-env.py
+
+      - name: Start clean Dagrion stack
+        timeout-minutes: 20
+        run: |
+          docker compose up --build -d
+          python scripts/verify_stack_ready.py
+
+      - name: Run 10,000 workflow benchmark
+        timeout-minutes: 300
+        run: |
+          python scripts/load-test.py \
+            --workflows 10000 \
+            --tasks 10 \
+            --workers ${{ matrix.workers }} \
+            --output benchmark-results/workers-${{ matrix.workers }}.json
+
+      - name: Save diagnostics
+        if: always()
+        run: |
+          docker compose ps -a > benchmark-results/compose-ps-${{ matrix.workers }}.txt 2>&1 || true
+          docker compose logs --no-color > benchmark-results/compose-${{ matrix.workers }}.log 2>&1 || true
+          docker stats --no-stream > benchmark-results/docker-stats-${{ matrix.workers }}.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dagrion-benchmark-${{ matrix.workers }}-workers
+          retention-days: 14
+          path: benchmark-results/
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker compose --profile load down -v --remove-orphans --timeout 35 || true
