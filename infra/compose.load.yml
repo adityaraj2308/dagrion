@@ -3,9 +3,3 @@ services:
   backend:
     environment:
       API_RATE_PER_MINUTE: '1000000'
-      MANAGEMENT_TRACING_ENABLED: 'false'
-      TRACING_SAMPLE_RATE: '0'
-  scheduler:
-    environment:
-      MANAGEMENT_TRACING_ENABLED: 'false'
-      TRACING_SAMPLE_RATE: '0'
