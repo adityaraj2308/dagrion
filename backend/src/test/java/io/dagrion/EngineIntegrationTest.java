@@ -677,4 +677,62 @@ class EngineIntegrationTest {
             Boolean.class,
             schedule));
   }
+  @Autowired org.springframework.transaction.support.TransactionTemplate transaction;
+
+  @Test
+  void operationTimestampsRemainOrderedInsideAnOlderTransaction() {
+    UUID run = start();
+    transaction.executeWithoutResult(status -> {
+      // Freeze now() before readiness is evaluated. This fails with the V1 dispatch default.
+      db.queryForObject("select now()", java.sql.Timestamp.class);
+      db.execute("select pg_sleep(0.05)");
+      engine.tick(run);
+      assertEquals(0, db.queryForObject(
+          "select count(*) from task_attempt a join task_run t on t.id=a.task_run_id "
+              + "where t.run_id=? and (a.dispatched_at<a.eligible_at or a.dispatched_at<t.ready_at)",
+          Integer.class, run));
+      assertEquals(2, db.queryForObject(
+          "select count(*) from task_attempt a join task_run t on t.id=a.task_run_id where t.run_id=?",
+          Integer.class, run));
+    });
+    success(run, "a");
+    success(run, "b");
+    engine.tick(run);
+    success(run, "c");
+    assertEquals(0, db.queryForObject(
+        "select count(*) from task_attempt a join task_run t on t.id=a.task_run_id "
+            + "where t.run_id=? and (a.started_at<a.dispatched_at or a.finished_at<a.started_at "
+            + "or a.result_received_at<a.finished_at)", Integer.class, run));
+    assertTrue(db.queryForObject(
+        "select finished_at>=created_at from workflow_run where id=?", Boolean.class, run));
+  }
+
+  @Test
+  void differentSubmissionKeysDoNotWaitForAnUncommittedSibling() throws Exception {
+    CountDownLatch inserted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var first = pool.submit(() -> transaction.execute(status -> {
+        UUID run = workflows.start(project, "held", new StartRequest(version, Map.of()));
+        inserted.countDown();
+        try {
+          if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("Release timed out");
+        } catch (InterruptedException error) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(error);
+        }
+        return run;
+      }));
+      try {
+        assertTrue(inserted.await(10, TimeUnit.SECONDS));
+        var second = pool.submit(() -> workflows.start(project, "independent", new StartRequest(version, Map.of())));
+        assertNotNull(second.get(5, TimeUnit.SECONDS));
+      } finally {
+        release.countDown();
+      }
+      assertNotNull(first.get(10, TimeUnit.SECONDS));
+    }
+    assertEquals(2, db.queryForObject("select count(*) from workflow_run", Integer.class));
+  }
+
 }
