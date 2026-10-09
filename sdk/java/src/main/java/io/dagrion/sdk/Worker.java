@@ -36,7 +36,7 @@ public final class Worker {
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
   private final ConcurrentMap<String, Active> active = new ConcurrentHashMap<>();
   private final AtomicBoolean running = new AtomicBoolean(true);
-  private KafkaProducer<String, String> producer;
+  private Producer<String, String> producer;
   private KafkaConsumer<String, String> consumer;
 
   private static final class Active {
@@ -129,6 +129,18 @@ public final class Worker {
             output,
             "error",
             error);
+    // Publish immediately after execution. Capacity and leases remain held until
+    // the authoritative receipt in heartbeat(); its retry path remains unchanged.
+    try {
+      producer.send(new ProducerRecord<>(
+          "dagrion.results", task.job.path("taskRunId").asText(),
+          json.writeValueAsString(task.result)),
+          (metadata, failure) -> {
+            if (failure != null) log.warn("Immediate result publish failed; maintenance will retry", failure);
+          });
+    } catch (Exception failure) {
+      log.warn("Immediate result publish failed; maintenance will retry", failure);
+    }
   }
 
   private void heartbeat() {
