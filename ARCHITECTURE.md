@@ -1,20 +1,31 @@
 # Architecture and consistency model
 
-Pass 2 retains the Pass 1 PostgreSQL/Kafka/outbox design, schema history, APIs, dashboard and examples. Production Java was reformatted and the engine split by transaction responsibility: `SchedulingService`, `AttemptService`, `TaskLifecycle`, `WorkQueue`, `WorkflowService`, `ScheduleService`, and a small `Engine` boundary.
+Dagrion separates transaction responsibilities into `WorkflowService`, `SchedulingService`,
+`AttemptService`, `TaskLifecycle`, `WorkQueue`, and `ScheduleService`; `Engine` is a small
+facade. The API/messaging process and scheduler process share the backend image and database.
+Workers use the same claim/renew/receipt protocol in Java and Python.
 
-## Old versus new scheduling
+| Component | Authority |
+|---|---|
+| PostgreSQL | Definitions, runs, tasks, attempts, ownership, due times, outbox and quarantine |
+| Scheduler | Computes eligibility and recovery while owning one workflow transaction |
+| Kafka | Durable transport; does not grant execution ownership |
+| Worker | Executes a handler only after a database-authorized claim |
+| Result consumer | Commits an accepted outcome before acknowledging its Kafka record |
 
-| Area | Pass 1 | Pass 2 |
-|---|---|---|
-| Discovery | Every RUNNING workflow every 500 ms | Indexed `schedule_queue(due_at,run_id)`; bounded drain of due rows |
-| Contention | Every scheduler waits on the same workflow row | Due selection locks workflow rows with `FOR UPDATE SKIP LOCKED` |
-| Dependencies | One dependency SELECT per pending task | One set-based `NOT EXISTS` check for all pending/retry tasks |
-| Dependency outputs | Per dispatch query | One query for successful dependency outputs for the workflow batch |
-| Idle/future work | Repeated scans | One durable queue entry timed to next delay, lease or deadline |
-| Claims/renewals | Exclusive workflow lock | Shared workflow lock plus task row mutation; siblings can proceed concurrently |
-| Fan-in/cancel/capacity | Exclusive workflow lock | Retained; correctness outweighs an unmeasured lock-removal optimization |
+## Transaction boundaries
 
-This is source-level query analysis, not a measured speedup. `scripts/profile-scheduler.sh` captures old/new `EXPLAIN (ANALYZE,BUFFERS)` and lock waits against real data. No plan/throughput measurements are claimed when Docker is unavailable.
+| Transaction | Atomic durable changes |
+|---|---|
+| Start | Run, tasks, submission key and initial due entry |
+| Scheduler | Attempt, task state, outbox and next due time |
+| Claim | Session check, task ownership and lease |
+| Accepted result | Attempt outcome, task state, wakeup or workflow completion |
+
+
+These are independent atomic boundaries. There is no transaction spanning PostgreSQL,
+Kafka and arbitrary handler effects. A committed outbox row bridges transport failures;
+leases recover abandoned claimed work. See [delivery semantics](DELIVERY_SEMANTICS.md).
 
 ## Durable queue and wakeups
 
@@ -37,11 +48,17 @@ All transactions use PostgreSQL READ COMMITTED. State-changing paths obey workfl
 
 The shared lock is deliberately `FOR SHARE`, not merely `FOR KEY SHARE`: ordinary workflow status updates must conflict. A conditional task update and an exclusive task row lock make two claims of the same attempt have one winner. Exclusive workflow locks serialize result fan-in, retries and dispatch-capacity accounting. A long/wide workflow can still bottleneck on results; benchmarks expose this boundary rather than claiming it is eliminated.
 
-Workflow start locks the project before idempotency lookup/insertion. That coarse lock preserves V1 semantics and remains a submission bottleneck within one project. Version creation locks a definition. Periodic schedule firing locks one due schedule with `SKIP LOCKED`, then uses transactional idempotent start. There is no path taking a project lock then that schedule lock, avoiding a lock-order cycle.
+Workflow start acquires a transaction-scoped advisory lock on a database hash of
+`project UUID + idempotency key`, then checks the durable unique key and request digest.
+Different keys in the same project can commit independently. Hash collisions cause extra
+serialization, not incorrect deduplication. Version creation locks a definition. A periodic
+schedule locks its due schedule row with `SKIP LOCKED` before calling the same start path.
+Drain old writers on locking-model upgrades; old/new lock protocols are not a rolling-update contract.
 
 ## Database model
 
-V1 is unchanged. V2 adds process session IDs, execution budget counters, task delay/priority/jitter, workflow start/deadline/concurrency/lineage, durable due queue, fixed-interval schedules, result quarantine, and attempt timing metadata. Indexes support due-queue ordering, active task lookup, last dispatch envelope, key/project lookup and timing/event queries.
+V1 remains the core schema. V2 adds process session IDs, execution budget counters, task delay/priority/jitter, workflow start/deadline/concurrency/lineage, durable due queue, fixed-interval schedules, result quarantine, and attempt timing metadata. Indexes support due-queue ordering, active task lookup, last dispatch envelope, key/project lookup and timing/event queries. V3 adds an index on non-null `current_attempt`
+and changes runtime event defaults from transaction-start timestamps to operation clocks.
 
 Run creation uses a set-based task insert. Eligibility and dependency reads are batched. Attempt/outbox/event writes remain proportional to actual work: each dispatch must persist its identity and payload. `TaskLifecycle.move` guards transitions and writes the journal. The set-based promotion explicitly restricts sources to PENDING/RETRY_WAIT and destination READY, the same legal transitions. No public API accepts arbitrary task state changes.
 
@@ -61,4 +78,19 @@ Unclaimed redispatch renews a dispatch lease and reuses the same attempt without
 
 ## Remaining edges
 
-SKIP LOCKED can temporarily defer a heavily contended workflow; leases/deadlines remain durable. PostgreSQL clock is authoritative (`clock_timestamp()`), not worker wall time or transaction-start time after a lock wait. No fairness bound is promised. Scheduled intervals coalesce after downtime, so cadence drifts; no catch-up storm is generated. A workflow's locks do not fence external systems. Replica failover, multi-region control planes, durable DB backup/restore and per-tenant execution pools remain deployment concerns.
+SKIP LOCKED can temporarily defer a heavily contended workflow; leases/deadlines remain durable. PostgreSQL time governs ownership. Due discovery uses `statement_timestamp()`; event/lease operations use `clock_timestamp()`. Accepted attempt completion uses one timestamp bounded below by `started_at`, shared by `finished_at` and `result_received_at`; this preserves causal order if the VM wall clock regresses. It is not a globally monotonic clock for every state field. No fairness bound is promised. Scheduled intervals coalesce after downtime, so cadence drifts; no catch-up storm is generated. A workflow's locks do not fence external systems. Replica failover, multi-region control planes, durable DB backup/restore and per-tenant execution pools remain deployment concerns.
+
+
+## Performance and operational boundaries
+
+Each scheduler tick drains at most 100 due workflow transactions, then waits 200ms; scheduled
+starts have a separate bounded drain. Dispatch still persists per-task attempt/event/outbox
+writes. Result fan-in and cancellation serialize per workflow. The publisher locks up to
+100 unsent rows, sends before awaiting all broker acknowledgements, and batches sent markers.
+Claims benefit from V3's reverse attempt index; lookup by a foreign key does not create that
+index automatically. Worker claim/commit and receipt/lease maintenance remain sequential paths.
+
+The current local matrix is 10.30 / 24.00 / 58.94 tasks/s at 1 / 5 / 20 registered workers.
+That is a worker-count comparison, not a controlled code-version speedup. Six task partitions,
+DB work and coordination constrain scaling. See [benchmarks](BENCHMARKS.md) and
+[performance notes](PERFORMANCE_NOTES.md); profiling is required before assigning causal shares.

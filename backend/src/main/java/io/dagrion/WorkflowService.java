@@ -102,11 +102,12 @@ public class WorkflowService {
       throw new IllegalArgumentException("Input exceeds 64 KiB");
     }
 
-    // Keep V1 project serialization: simple, strong, and measurable under load.
-    db.queryForObject(
-        "SELECT id FROM project WHERE id=? FOR UPDATE",
-        UUID.class,
-        project);
+    // Serialize only competing submissions for the same project/key. The lock is
+    // transaction-scoped (also for replay/schedules); hash collisions only serialize
+    // unrelated requests. Keep the unique constraint and hash check as durable guards.
+    db.queryForList(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+        project + ":" + key);
 
     String base = request.versionId() + ":" + input;
 

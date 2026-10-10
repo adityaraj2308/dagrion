@@ -42,7 +42,10 @@ public class MetricsService {
         Gauge.builder(
                 "dagrion." + kind + ".latency.seconds",
                 this,
-                service -> service.snapshot.getOrDefault(key, 0.0))
+                service -> {
+                  Double value = service.snapshot.get(key);
+                  return value == null ? Double.NaN : value;
+                })
             .tag("quantile", quantile)
             .register(registry);
       }
@@ -103,22 +106,24 @@ public class MetricsService {
             "execution",
             "a.finished_at-a.started_at");
     for (var entry : expressions.entrySet()) {
-      for (String quantile : List.of("0.5", "0.95", "0.99")) {
-        Double value =
-            db.queryForObject(
-                "SELECT coalesce(percentile_cont("
-                    + quantile
-                    + ") WITHIN GROUP (ORDER BY greatest(0,extract(epoch FROM "
-                    + entry.getValue()
-                    + "))) FILTER(WHERE "
-                    + entry.getValue()
-                    + " IS NOT NULL),0)"
-                    + attempts,
-                Double.class,
-                args);
-        values.put(entry.getKey() + "_" + quantile, value);
+      String seconds = "extract(epoch FROM " + entry.getValue() + ")";
+      var latency = db.queryForMap(
+          "SELECT count(" + seconds + ") AS samples,"
+              + " count(*) FILTER(WHERE " + seconds + "<0) AS negative_samples,"
+              + " percentile_cont(.5) WITHIN GROUP (ORDER BY " + seconds + ") AS p50,"
+              + " percentile_cont(.95) WITHIN GROUP (ORDER BY " + seconds + ") AS p95,"
+              + " percentile_cont(.99) WITHIN GROUP (ORDER BY " + seconds + ") AS p99"
+              + attempts,
+          args);
+      values.put(entry.getKey() + "_samples", ((Number) latency.get("samples")).doubleValue());
+      values.put(entry.getKey() + "_negative_samples", ((Number) latency.get("negative_samples")).doubleValue());
+      for (var quantile : Map.of("0.5", "p50", "0.95", "p95", "0.99", "p99").entrySet()) {
+        Number value = (Number) latency.get(quantile.getValue());
+        // Unknown is not zero; historical clock anomalies must stay visible.
+        values.put(entry.getKey() + "_" + quantile.getKey(), value == null ? null : value.doubleValue());
       }
     }
+
     if (project == null) {
       values.put(
           "active_workers",

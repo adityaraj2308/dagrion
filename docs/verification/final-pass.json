@@ -1,0 +1,228 @@
+{
+  "date": "2026-10-10",
+  "input_archive_sha256": "d962fad5f89efa96924e86e38cc16e26f27cc08e12c9f415433dc34b633518d6",
+  "input_commit": "59ab93af3740eea5f2c1f6771097bafa14b799a7",
+  "checks": [
+    {
+      "name": "java_runtime",
+      "command": [
+        "java",
+        "-version"
+      ],
+      "exit_code": 127,
+      "elapsed_seconds": 0.006,
+      "output": "java: error while loading shared libraries: libjli.so: cannot open shared object file: No such file or directory\n"
+    },
+    {
+      "name": "java_tests_and_jars",
+      "command": [
+        "gradle",
+        "--no-daemon",
+        ":backend:test",
+        ":backend:integrationTest",
+        ":sdk:java:test",
+        ":backend:bootJar",
+        ":workers:java:bootJar"
+      ],
+      "exit_code": null,
+      "elapsed_seconds": 0.002,
+      "output": "[Errno 2] No such file or directory: 'gradle'"
+    },
+    {
+      "name": "python_sdk",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "sdk/python/tests",
+        "-v"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.519,
+      "output": "test_arbitrary_handler (test_sdk.WorkerTests.test_arbitrary_handler) ... ok\ntest_concurrency_bounds (test_sdk.WorkerTests.test_concurrency_bounds) ... ok\ntest_cooperative_cancellation (test_sdk.WorkerTests.test_cooperative_cancellation) ... ok\ntest_duplicate_handler (test_sdk.WorkerTests.test_duplicate_handler) ... ok\ntest_heartbeat_outage_retains_pending_result (test_sdk.WorkerTests.test_heartbeat_outage_retains_pending_result) ... Heartbeat unavailable\nTraceback (most recent call last):\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 101, in _maintain_once\n    self._post(f\"/{self.id}/heartbeat\", {\"sessionId\": self.session})\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 77, in _post\n    return self.client.request(\"POST\", \"/internal/workers\" + path, body)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/tests/test_sdk.py\", line 89, in unavailable\n    raise TimeoutError('backend unavailable')\nTimeoutError: backend unavailable\nok\ntest_invalid_output_is_non_retryable (test_sdk.WorkerTests.test_invalid_output_is_non_retryable) ... Handler failed: attempt\nTraceback (most recent call last):\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 87, in _execute\n    raise NonRetryableError(\"Handler must return a dict\")\ndagrion.worker.NonRetryableError: Handler must return a dict\nok\ntest_invalid_task_name (test_sdk.WorkerTests.test_invalid_task_name) ... ok\ntest_non_retryable_error (test_sdk.WorkerTests.test_non_retryable_error) ... Handler failed: attempt\nTraceback (most recent call last):\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 85, in _execute\n    output = self.handlers[task.job[\"type\"]](TaskContext(task.job, task.cancelled))\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/tests/test_sdk.py\", line 41, in fail\n    def fail(ctx):raise NonRetryableError('bad data')\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ndagrion.worker.NonRetryableError: bad data\nok\ntest_oversized_output_is_non_retryable (test_sdk.WorkerTests.test_oversized_output_is_non_retryable) ... Handler failed: attempt\nTraceback (most recent call last):\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 89, in _execute\n    raise NonRetryableError(\"Output exceeds 64 KiB\")\ndagrion.worker.NonRetryableError: Output exceeds 64 KiB\nok\ntest_retryable_error (test_sdk.WorkerTests.test_retryable_error) ... Handler failed: attempt\nTraceback (most recent call last):\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/src/dagrion/worker.py\", line 85, in _execute\n    output = self.handlers[task.job[\"type\"]](TaskContext(task.job, task.cancelled))\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/scratch/7de87e49fa86/Dagrion-performance-pass/sdk/python/tests/test_sdk.py\", line 46, in fail\n    def fail(ctx):raise RuntimeError('temporary')\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: temporary\nok\ntest_shutdown_cancels_all_owned_handlers (test_sdk.WorkerTests.test_shutdown_cancels_all_owned_handlers) ... ok\ntest_stale_attempt_stops_publication (test_sdk.WorkerTests.test_stale_attempt_stops_publication) ... ok\ntest_terminal_receipt_releases_capacity (test_sdk.WorkerTests.test_terminal_receipt_releases_capacity) ... ok\ntest_waits_for_database_receipt_after_kafka_publish (test_sdk.WorkerTests.test_waits_for_database_receipt_after_kafka_publish) ... ok\n\n----------------------------------------------------------------------\nRan 14 tests in 0.002s\n\nOK\n"
+    },
+    {
+      "name": "scripts",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/tests",
+        "-v"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.258,
+      "output": "test_existing_credentials_are_never_overwritten (test_init_env.EnvironmentTests.test_existing_credentials_are_never_overwritten) ... ok\ntest_generated_secrets_are_distinct_and_private (test_init_env.EnvironmentTests.test_generated_secrets_are_distinct_and_private) ... ok\ntest_atomic_partial_report_replaces_previous_report (test_load_test.BenchmarkTests.test_atomic_partial_report_replaces_previous_report) ... ok\ntest_complete_fake_run_writes_final_evidence (test_load_test.BenchmarkTests.test_complete_fake_run_writes_final_evidence) ... ok\ntest_durable_completion_resets_stall (test_load_test.BenchmarkTests.test_durable_completion_resets_stall) ... ok\ntest_failure_only_is_not_progress (test_load_test.BenchmarkTests.test_failure_only_is_not_progress) ... ok\ntest_invalid_timestamps_fail_fake_run_and_retain_counts (test_load_test.BenchmarkTests.test_invalid_timestamps_fail_fake_run_and_retain_counts) ... ok\ntest_percentile_empty_and_tail (test_load_test.BenchmarkTests.test_percentile_empty_and_tail) ... ok\ntest_setup_failure_preserves_partial_json_and_nonzero_exit (test_load_test.BenchmarkTests.test_setup_failure_preserves_partial_json_and_nonzero_exit) ... ok\ntest_sql_metrics_cover_all_attempts_without_clamping (test_load_test.BenchmarkTests.test_sql_metrics_cover_all_attempts_without_clamping) ... ok\ntest_stall_ignores_retries_and_regressing_counts (test_load_test.BenchmarkTests.test_stall_ignores_retries_and_regressing_counts) ... ok\ntest_success_requires_exact_workload_and_valid_samples (test_load_test.BenchmarkTests.test_success_requires_exact_workload_and_valid_samples) ... ok\ntest_compose_error_is_not_swallowed (test_readiness.ReadinessTests.test_compose_error_is_not_swallowed) ... ok\ntest_http_failure_never_counts_as_ready (test_readiness.ReadinessTests.test_http_failure_never_counts_as_ready) ... ok\ntest_requires_live_worker_heartbeats_after_http_readiness (test_readiness.ReadinessTests.test_requires_live_worker_heartbeats_after_http_readiness) ... ok\ntest_unhealthy_service_fails_at_deadline (test_readiness.ReadinessTests.test_unhealthy_service_fails_at_deadline) ... ok\n\n----------------------------------------------------------------------\nRan 16 tests in 0.038s\n\nOK\n"
+    },
+    {
+      "name": "ui_helpers",
+      "command": [
+        "npm",
+        "test",
+        "--prefix",
+        "dashboard"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.097,
+      "output": "\n> dagrion-dashboard@1.0.0 test\n> node --experimental-strip-types --test tests/*.test.mjs\n\n\u2714 missing latency differs from zero and anomalies remain visible (0.77546ms)\n\u2714 duration requires both stored endpoints (0.189296ms)\n\u2714 date formatter tolerates absent or invalid data (0.111814ms)\n\u2714 filters combine case-insensitive IDs and exact states without mutation (0.734816ms)\n\u2139 tests 4\n\u2139 suites 0\n\u2139 pass 4\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 190.111601\nnpm warn Unknown env config \"http-proxy\". This will stop working in the next major version of npm.\n"
+    },
+    {
+      "name": "frontend_install",
+      "command": [
+        "npm",
+        "ci",
+        "--prefix",
+        "dashboard",
+        "--offline",
+        "--ignore-scripts",
+        "--cache",
+        "/workspace/scratch/7de87e49fa86/final-validation/npm-cache"
+      ],
+      "exit_code": 1,
+      "elapsed_seconds": 0.465,
+      "output": "npm warn Unknown env config \"http-proxy\". This will stop working in the next major version of npm.\nnpm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/yallist/-/yallist-3.1.1.tgz failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can be found in: /workspace/scratch/7de87e49fa86/final-validation/npm-cache/_logs/2026-10-10T07_38_08_934Z-debug-0.log\n"
+    },
+    {
+      "name": "frontend_build",
+      "command": [
+        "npm",
+        "run",
+        "build",
+        "--prefix",
+        "dashboard"
+      ],
+      "exit_code": 127,
+      "elapsed_seconds": 0.186,
+      "output": "\n> dagrion-dashboard@1.0.0 build\n> tsc -b && vite build\n\nnpm warn Unknown env config \"http-proxy\". This will stop working in the next major version of npm.\nsh: 1: tsc: not found\n"
+    },
+    {
+      "name": "python_wheel",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "pip",
+        "wheel",
+        "--no-deps",
+        "--no-build-isolation",
+        "./sdk/python",
+        "-w",
+        "/workspace/scratch/7de87e49fa86/final-validation/wheels"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.838,
+      "output": "Processing ./sdk/python\n  Preparing metadata (pyproject.toml): started\n  Preparing metadata (pyproject.toml): finished with status 'done'\nBuilding wheels for collected packages: dagrion-sdk\n  Building wheel for dagrion-sdk (pyproject.toml): started\n  Building wheel for dagrion-sdk (pyproject.toml): finished with status 'done'\n  Created wheel for dagrion-sdk: filename=dagrion_sdk-0.2.0-py3-none-any.whl size=4757 sha256=58e60155782ca7764c458fafdf2afc9d98e4be9bd64844e427d2b1c879297842\n  Stored in directory: /tmp/pip-ephem-wheel-cache-ihanmxjx/wheels/0b/e9/9e/98441aac0aa713eef42af6ea40b7687018b8ce449af2e0c3a6\nSuccessfully built dagrion-sdk\n"
+    },
+    {
+      "name": "python_compile",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "compileall",
+        "-q",
+        "sdk/python/src",
+        "workers/python",
+        "scripts"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.038,
+      "output": ""
+    },
+    {
+      "name": "compose_validation",
+      "command": [
+        "docker",
+        "compose",
+        "config",
+        "--quiet"
+      ],
+      "exit_code": null,
+      "elapsed_seconds": 0.002,
+      "output": "[Errno 2] No such file or directory: 'docker'"
+    },
+    {
+      "name": "shell_syntax",
+      "command": [
+        "bash",
+        "-n",
+        "scripts/load-matrix.sh",
+        "scripts/profile-scheduler.sh",
+        "infra/topics.sh"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.004,
+      "output": ""
+    },
+    {
+      "name": "bootstrap_syntax",
+      "command": [
+        "sh",
+        "-n",
+        "gradlew"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.003,
+      "output": ""
+    }
+  ],
+  "passed_tests": 34,
+  "release_recommendation": "NOT READY",
+  "release_gate_reason": "Production frontend compilation, Java/DB regression execution and live UI validation are blocked by environment capability gaps.",
+  "benchmark_provenance": "Project-owner verified local results supplied in the request; not rerun during this pass; raw run artifacts and exact hardware not attached.",
+  "screenshots_generated": 0,
+  "distributed_benchmarks_executed": 0,
+  "engine_timestamp_invariant": "AttemptService.java byte-identical to input",
+  "static_checks": [
+    "all original files retained",
+    "critical engine/migration/benchmark bytes preserved",
+    "source YAML parses",
+    "local Markdown links resolve",
+    "dependency declarations match lockfile",
+    "no inline TSX styles conflicting with CSP",
+    "no private-key/credential pattern candidates"
+  ],
+  "changed_files": [
+    ".github/workflows/ci.yml",
+    "ARCHITECTURE.md",
+    "BENCHMARKS.md",
+    "DELIVERY_SEMANTICS.md",
+    "FAILURE_MODEL.md",
+    "INTERVIEW_GUIDE.md",
+    "LOCAL_DEVELOPMENT.md",
+    "OBSERVABILITY.md",
+    "PERFORMANCE_NOTES.md",
+    "README.md",
+    "VERIFICATION.md",
+    "backend/src/main/java/io/dagrion/MetricsService.java",
+    "backend/src/test/java/io/dagrion/EngineIntegrationTest.java",
+    "dashboard/index.html",
+    "dashboard/nginx.conf",
+    "dashboard/package.json",
+    "dashboard/src/Metrics.tsx",
+    "dashboard/src/main.tsx",
+    "dashboard/src/style.css",
+    "docs/API.md",
+    "docs/SDK.md",
+    "scripts/init-env.py",
+    "scripts/tests/test_load_test.py"
+  ],
+  "added_files": [
+    ".dockerignore",
+    ".gitignore",
+    "FINAL_REPORT.md",
+    "SECURITY.md",
+    "dashboard/.dockerignore",
+    "dashboard/src/components/Common.tsx",
+    "dashboard/src/components/Definitions.tsx",
+    "dashboard/src/components/RunDetail.tsx",
+    "dashboard/src/components/RunList.tsx",
+    "dashboard/src/format.ts",
+    "dashboard/tests/format.test.mjs",
+    "docs/RESUME.md",
+    "docs/verification/final-pass.json",
+    "scripts/tests/test_init_env.py"
+  ]
+}

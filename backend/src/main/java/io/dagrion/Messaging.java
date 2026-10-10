@@ -45,25 +45,28 @@ public class Messaging {
     try {
       tx.executeWithoutResult(
           status -> {
-            for (var row :
-                db.queryForList(
-                    "select * from outbox where sent_at is null order by id limit 20 for update"
-                        + " skip locked")) {
-              try {
-                kafka
-                    .send(
-                        (String) row.get("topic"),
-                        (String) row.get("message_key"),
-                        row.get("payload").toString())
-                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
-              } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted publishing", e);
-              } catch (Exception e) {
-                throw new IllegalStateException("Kafka publish failed", e);
-              }
-              db.update("update outbox set sent_at=now() where id=?", row.get("id"));
+            var rows = db.queryForList(
+                "select * from outbox where sent_at is null order by id limit 100 for update skip locked");
+            var acknowledgements = new ArrayList<java.util.concurrent.CompletableFuture<?>>();
+            // Enqueue the entire bounded batch before waiting, allowing Kafka batching.
+            // Retain row locks and mark sent only after every broker acknowledgement.
+            for (var row : rows) {
+              acknowledgements.add(kafka.send(
+                  (String) row.get("topic"), (String) row.get("message_key"),
+                  row.get("payload").toString()));
             }
+            try {
+              java.util.concurrent.CompletableFuture.allOf(
+                  acknowledgements.toArray(java.util.concurrent.CompletableFuture[]::new))
+                  .get(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new IllegalStateException("Interrupted publishing", e);
+            } catch (Exception e) {
+              throw new IllegalStateException("Kafka publish failed", e);
+            }
+            db.batchUpdate("update outbox set sent_at=clock_timestamp() where id=?",
+                rows.stream().map(row -> new Object[] {row.get("id")}).toList());
           });
     } catch (RuntimeException e) {
       log.error("Outbox publish rolled back; will retry", e);

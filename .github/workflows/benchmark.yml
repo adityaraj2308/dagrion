@@ -2,6 +2,11 @@ name: Dagrion Benchmarks
 
 on:
   workflow_dispatch:
+    inputs:
+      final_large:
+        description: Also run the 10,000-workflow 1/5/20 matrix after intermediate scaling
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,149 +18,178 @@ jobs:
   smoke:
     name: Smoke benchmark
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Record runner information
         run: |
           mkdir -p benchmark-results
           {
-            echo "=== Git commit ==="
             git rev-parse HEAD
-            echo
-            echo "=== CPU ==="
+            uname -a
             lscpu
-            echo
-            echo "=== Memory ==="
             free -h
-            echo
-            echo "=== Disk ==="
             df -h
-            echo
-            echo "=== Docker ==="
             docker version
             docker compose version
+            echo 'workers=1, workflows=100, tasks/workflow=10, worker-concurrency=32'
           } > benchmark-results/runner-info.txt
-
       - name: Create environment
         run: python scripts/init-env.py
-
-      - name: Start Dagrion stack
+      - name: Start clean benchmark stack
         timeout-minutes: 20
         run: |
-          docker compose up --build -d
+          docker compose -f compose.yml -f infra/compose.load.yml up --build -d
           python scripts/verify_stack_ready.py
-
-      - name: Run smoke benchmark
-        timeout-minutes: 30
+          docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe > benchmark-results/kafka-topics.txt
+      - name: Run measured workload
+        timeout-minutes: 19
         run: |
           python scripts/load-test.py \
-            --workflows 100 \
-            --tasks 10 \
-            --workers 1 \
-            --output benchmark-results/smoke.json
-
-      - name: Save diagnostics
+            --workflows 100 --tasks 10 --workers 1 \
+            --timeout 600 --stall-timeout 300 --progress-interval 10 \
+            --output benchmark-results/smoke-1.json
+      - name: Save diagnostics and query plans
         if: always()
+        timeout-minutes: 3
         run: |
-          docker compose ps -a > benchmark-results/compose-ps.txt 2>&1 || true
-          docker compose logs --no-color > benchmark-results/compose.log 2>&1 || true
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load ps -a > benchmark-results/compose-ps.txt 2>&1 || true
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load logs --no-color > benchmark-results/compose.log 2>&1 || true
           docker stats --no-stream > benchmark-results/docker-stats.txt 2>&1 || true
-
+          bash scripts/profile-scheduler.sh > benchmark-results/profiler.log 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dagrion-smoke-benchmark
+          name: dagrion-smoke-1-workers
           retention-days: 14
           path: benchmark-results/
-
       - name: Cleanup
         if: always()
-        run: |
-          docker compose --profile load down -v --remove-orphans --timeout 35 || true
+        timeout-minutes: 3
+        run: docker compose -f compose.yml -f infra/compose.load.yml --profile load down -v --remove-orphans --timeout 35 || true
 
-
-  benchmark:
-    name: Benchmark - ${{ matrix.workers }} workers
+  intermediate:
+    name: Intermediate scaling - ${{ matrix.workers }} workers
     needs: smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 330
-
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
         workers: [1, 5, 20]
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Record runner information
         run: |
           mkdir -p benchmark-results
           {
-            echo "=== Git commit ==="
             git rev-parse HEAD
-            echo
-            echo "=== Worker configuration ==="
-            echo "${{ matrix.workers }} workers"
-            echo
-            echo "=== CPU ==="
+            uname -a
             lscpu
-            echo
-            echo "=== Memory ==="
             free -h
-            echo
-            echo "=== Disk ==="
             df -h
-            echo
-            echo "=== Docker ==="
             docker version
             docker compose version
-          } > benchmark-results/runner-info-${{ matrix.workers }}.txt
-
+            echo 'workers=${{ matrix.workers }}, workflows=1000, tasks/workflow=10, worker-concurrency=32'
+          } > benchmark-results/runner-info.txt
       - name: Create environment
         run: python scripts/init-env.py
-
-      - name: Start clean Dagrion stack
+      - name: Start clean benchmark stack
         timeout-minutes: 20
         run: |
-          docker compose up --build -d
+          docker compose -f compose.yml -f infra/compose.load.yml up --build -d
           python scripts/verify_stack_ready.py
-
-      - name: Run 10,000 workflow benchmark
-        timeout-minutes: 300
+          docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe > benchmark-results/kafka-topics.txt
+      - name: Run measured workload
+        timeout-minutes: 69
         run: |
           python scripts/load-test.py \
-            --workflows 10000 \
-            --tasks 10 \
-            --workers ${{ matrix.workers }} \
-            --output benchmark-results/workers-${{ matrix.workers }}.json
-
-      - name: Save diagnostics
+            --workflows 1000 --tasks 10 --workers ${{ matrix.workers }} \
+            --timeout 3600 --stall-timeout 300 --progress-interval 10 \
+            --output benchmark-results/intermediate-${{ matrix.workers }}.json
+      - name: Save diagnostics and query plans
         if: always()
+        timeout-minutes: 3
         run: |
-          docker compose ps -a > benchmark-results/compose-ps-${{ matrix.workers }}.txt 2>&1 || true
-          docker compose logs --no-color > benchmark-results/compose-${{ matrix.workers }}.log 2>&1 || true
-          docker stats --no-stream > benchmark-results/docker-stats-${{ matrix.workers }}.txt 2>&1 || true
-
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load ps -a > benchmark-results/compose-ps.txt 2>&1 || true
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load logs --no-color > benchmark-results/compose.log 2>&1 || true
+          docker stats --no-stream > benchmark-results/docker-stats.txt 2>&1 || true
+          bash scripts/profile-scheduler.sh > benchmark-results/profiler.log 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dagrion-benchmark-${{ matrix.workers }}-workers
+          name: dagrion-intermediate-${{ matrix.workers }}-workers
           retention-days: 14
           path: benchmark-results/
-
       - name: Cleanup
         if: always()
+        timeout-minutes: 3
+        run: docker compose -f compose.yml -f infra/compose.load.yml --profile load down -v --remove-orphans --timeout 35 || true
+
+  final-large:
+    name: Optional final-large benchmark - ${{ matrix.workers }} workers
+    needs: intermediate
+    if: ${{ inputs.final_large }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 285
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [1, 5, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record runner information
         run: |
-          docker compose --profile load down -v --remove-orphans --timeout 35 || true
+          mkdir -p benchmark-results
+          {
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            free -h
+            df -h
+            docker version
+            docker compose version
+            echo 'workers=${{ matrix.workers }}, workflows=10000, tasks/workflow=10, worker-concurrency=32'
+          } > benchmark-results/runner-info.txt
+      - name: Create environment
+        run: python scripts/init-env.py
+      - name: Start clean benchmark stack
+        timeout-minutes: 20
+        run: |
+          docker compose -f compose.yml -f infra/compose.load.yml up --build -d
+          python scripts/verify_stack_ready.py
+          docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe > benchmark-results/kafka-topics.txt
+      - name: Run measured workload
+        timeout-minutes: 249
+        run: |
+          python scripts/load-test.py \
+            --workflows 10000 --tasks 10 --workers ${{ matrix.workers }} \
+            --timeout 14400 --stall-timeout 300 --progress-interval 10 \
+            --output benchmark-results/final-large-${{ matrix.workers }}.json
+      - name: Save diagnostics and query plans
+        if: always()
+        timeout-minutes: 3
+        run: |
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load ps -a > benchmark-results/compose-ps.txt 2>&1 || true
+          docker compose -f compose.yml -f infra/compose.load.yml --profile load logs --no-color > benchmark-results/compose.log 2>&1 || true
+          docker stats --no-stream > benchmark-results/docker-stats.txt 2>&1 || true
+          bash scripts/profile-scheduler.sh > benchmark-results/profiler.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dagrion-final-large-${{ matrix.workers }}-workers
+          retention-days: 14
+          path: benchmark-results/
+      - name: Cleanup
+        if: always()
+        timeout-minutes: 3
+        run: docker compose -f compose.yml -f infra/compose.load.yml --profile load down -v --remove-orphans --timeout 35 || true

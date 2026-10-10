@@ -51,3 +51,16 @@ Manual retry creates a **new workflow**, preserving old attempts and recording `
 ## Evidence
 
 The integration suite races real transaction threads on PostgreSQL Testcontainers. The fault script injects actual Kafka messages and process failures. `VERIFICATION.md` distinguishes compiled tests from executed distributed scenarios. Unit SDK tests cover pending receipts and rejected leases with controlled transports; those are not Kafka integration tests.
+
+
+## Completion event time
+
+An accepted result records one DB event timestamp `GREATEST(clock_timestamp(), started_at)`
+in both attempt `finished_at` and `result_received_at`. This bounds completion by the accepted
+claim even after a small VM clock regression; it does not relax attempt/session/lease/deadline
+checks. Other task/workflow event clocks are not guaranteed globally monotonic. Benchmark
+ordering checks remain active, and historical invalid samples are not rewritten or suppressed.
+
+The owner-verified final intermediate matrix completed all 10,000 tasks in each worker-count
+cell with zero workflow failures and zero invalid attempt ordering. That evidence does not
+replace fault-injection testing or prove that external effects executed exactly once.

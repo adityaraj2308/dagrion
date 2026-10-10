@@ -1,0 +1,112 @@
+{
+  "date": "2026-10-09",
+  "runner": {
+    "platform": "Linux-6.18.44-x86_64-with-glibc2.39",
+    "python": "3.12.14"
+  },
+  "checks": {
+    "python_sdk_tests": {
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "sdk/python/tests",
+        "-v"
+      ],
+      "exit_code": 0,
+      "test_count": 14
+    },
+    "script_tests": {
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/tests",
+        "-v"
+      ],
+      "exit_code": 0,
+      "test_count": 14
+    },
+    "python_compile": {
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3",
+        "-m",
+        "compileall",
+        "-q",
+        "sdk/python/src",
+        "workers/python",
+        "scripts"
+      ],
+      "exit_code": 0
+    },
+    "bash_syntax": {
+      "command": [
+        "bash",
+        "-n",
+        "scripts/load-matrix.sh",
+        "scripts/profile-scheduler.sh",
+        "infra/topics.sh"
+      ],
+      "exit_code": 0
+    },
+    "gradle_bootstrap_syntax": {
+      "command": [
+        "sh",
+        "-n",
+        "gradlew"
+      ],
+      "exit_code": 0
+    },
+    "python_wheel": {
+      "status": "built_and_archive_checked",
+      "filename": "dagrion_sdk-0.2.0-py3-none-any.whl"
+    },
+    "yaml": {
+      "status": "parsed_only",
+      "files": [
+        ".github/workflows/benchmark.yml",
+        "infra/compose.load.yml"
+      ]
+    }
+  },
+  "not_executed": {
+    "backend_java_tests": "Java launcher fails loading libjli.so; Gradle absent",
+    "postgresql_integration": "Docker and PostgreSQL unavailable",
+    "java_sdk_tests": "Java/Gradle unavailable",
+    "frontend_build": "npm offline dependency installation failed ENOTCACHED",
+    "compose_failure_injection_smoke_scaling": "Docker unavailable"
+  },
+  "distributed_benchmark_runs": 0,
+  "distributed_measured_results": null,
+  "benchmark_preflight": {
+    "exit_code": 1,
+    "submitted": 0,
+    "complete": false,
+    "failure": "Docker unavailable: no load test executed"
+  },
+  "source_archive_sha256": "d0f3039a0c9c70bbaa94b821194044adfa8999eaa1da1ecc90bd6743a210c80f",
+  "original_files_retained": 97,
+  "files_changed_or_added": [
+    "Dagrion-main/.github/workflows/benchmark.yml",
+    "Dagrion-main/BENCHMARKS.md",
+    "Dagrion-main/VERIFICATION.md",
+    "Dagrion-main/backend/src/main/java/io/dagrion/Messaging.java",
+    "Dagrion-main/backend/src/main/java/io/dagrion/WorkflowService.java",
+    "Dagrion-main/backend/src/test/java/io/dagrion/EngineIntegrationTest.java",
+    "Dagrion-main/infra/compose.load.yml",
+    "Dagrion-main/scripts/load-matrix.sh",
+    "Dagrion-main/scripts/load-test.py",
+    "Dagrion-main/scripts/profile-scheduler.sh",
+    "Dagrion-main/sdk/java/src/main/java/io/dagrion/sdk/Worker.java",
+    "Dagrion-main/PERFORMANCE_NOTES.md",
+    "Dagrion-main/backend/src/main/resources/db/migration/V3__event_clocks_and_claim_lookup.sql",
+    "Dagrion-main/backend/src/test/java/io/dagrion/MessagingTest.java",
+    "Dagrion-main/sdk/java/src/test/java/io/dagrion/sdk/WorkerResultTest.java",
+    "Dagrion-main/scripts/tests/test_load_test.py",
+    "Dagrion-main/docs/verification/performance-pass.json"
+  ]
+}

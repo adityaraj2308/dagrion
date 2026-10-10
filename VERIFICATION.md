@@ -1,74 +1,89 @@
-# Pre-CI hardening verification
+# Verification and release gates — final polish, 2026-10-10
 
-Recorded 2026-10-08. This is a hardening pass over the existing Pass 2 repository. No scheduler redesign, new product feature or dashboard redesign was introduced. All 32 integration scenarios and the original seven backend unit tests remain.
+## Evidence provenance
 
-## Actually executed
+**Owner-verified baseline:** the project owner reports successful local Compose startup and
+readiness, backend unit and PostgreSQL/Testcontainers integration tests, Java SDK tests,
+14/14 Python SDK tests, smoke and the complete 1/5/20 intermediate benchmark matrix after
+the final completion timestamp fix. Every intermediate cell completed all 1,000 workflows
+and 10,000 tasks with zero workflow failures, submission errors, negative scheduling samples
+and invalid attempt timestamp ordering. See [BENCHMARKS.md](BENCHMARKS.md).
 
-| Check | Result |
+These measurements were supplied for this pass; raw logs, benchmark JSON and hardware
+metadata were not attached. The source archive identifies commit
+`59ab93af3740eea5f2c1f6771097bafa14b799a7`. No source-commit-to-run attestation is fabricated.
+`docs/verification/unit-results.json` and `performance-pass.json` are retained historical
+records, not a description of this final candidate's current validation.
+
+**Final candidate:** this environment executed the checks below. Engine ownership, scheduler,
+worker protocols, all migrations, benchmark and failure-injection harnesses were byte-compared
+with the input archive and preserved. `AttemptService.result()` and its causal completion
+invariant are unchanged. Runtime Java changes are limited to metric reporting; two new metrics
+integration tests still require a working Java/Docker environment.
+
+## Commands and actual outcomes
+
+Run from repository root. Python executable was Python 3.12.14; frontend helper tests ran on
+the provided Node runtime. Absolute ephemeral output/cache paths below are shortened to
+`../final-validation/`; this does not describe benchmark hardware.
+
+| Command | Outcome in this pass |
 |---|---|
-| Backend unit tests | 16 passed |
-| Java SDK unit tests | 3 passed |
-| Python SDK unit tests | 14 passed |
-| Readiness-script unit tests | 4 passed |
-| **Total** | **37 passed, zero failures/skips** |
-| Backend, Java SDK, Java worker compilation and JARs | Passed |
-| Integration source compilation | Passed; 32 scenario methods retained |
-| Dashboard clean dependency install + TypeScript/Vite build | Passed; 29 modules |
-| Python wheel + source compilation | Passed |
-| Container Java health probe compilation | Passed |
-| Nine source YAML files and Grafana JSON parsing | Passed; not runtime/schema validation |
-| Shell syntax checks | Passed |
+| `java -version` | Failed, exit 127: launcher could not load `libjli.so` |
+| `gradle --no-daemon :backend:test :backend:integrationTest :sdk:java:test :backend:bootJar :workers:java:bootJar` | Could not launch: `gradle` executable absent; none of these tasks executed |
+| `PYTHONPATH=sdk/python/src python -m unittest discover -s sdk/python/tests -v` | 14 passed |
+| `PYTHONPATH=scripts python -m unittest discover -s scripts/tests -v` | 16 passed (includes 2 new secret-initialization checks) |
+| `npm test --prefix dashboard` | 4 passed; dependency-free TypeScript formatting/filter tests only |
+| `npm ci --prefix dashboard --offline --ignore-scripts --cache ../final-validation/npm-cache` | Failed, exit 1: locked packages unavailable (`ENOTCACHED`) |
+| `npm run build --prefix dashboard` | Failed, exit 127: `tsc` unavailable; React/TSX typechecking and Vite bundling did not run |
+| `python -m pip wheel --no-deps --no-build-isolation ./sdk/python -w ../final-validation/wheels` | Wheel built successfully with installed build tooling |
+| `python -m compileall -q sdk/python/src workers/python scripts` | Passed |
+| `docker compose config --quiet` | Could not launch: Docker executable absent |
+| `bash -n scripts/load-matrix.sh scripts/profile-scheduler.sh infra/topics.sh` | Passed |
+| `sh -n gradlew` | Passed |
 
-A redundant frontend rebuild with `timeout 240 npm run build` exited 124 while transforming modules. The preceding clean `npm ci && npm run build` succeeded (Vite reported 5m 4s). This is a local timeout observation, not a successful repeat; CI allows ten minutes for installation/build.
+**34 executed tests passed.** Python SDK negative-case tests intentionally log exceptions
+while their assertions pass. The fake-stack benchmark tests now stub platform metadata so
+Windows platform detection cannot accidentally call their mocked subprocess transport.
+No Windows run was executed here; this is an isolated portable fixture correction.
 
-Sanitized JUnit case names/results are retained in `docs/verification/unit-results.json`. Raw environment logs, absolute workspace paths and old generated artifacts are excluded. Local Gradle cache corruption was repaired outside the repository before successful builds; it did not require changing project dependencies.
+All source YAML parsed, local Markdown file links resolved, supplied source files remained
+present, and the credential/private-key pattern scan found no concrete credential candidates.
+These are static checks, not Compose startup, vulnerability scanning or full security testing.
+The original migrations and critical engine files were byte-verified against the supplied ZIP.
 
-## Docker-blocked, not passed
+## What has not been verified for this candidate
 
-`backend:integrationTest` was actually attempted. Testcontainers failed suite initialization with “Could not find a valid Docker environment.” **Zero of the 32 integration methods executed.** This is one initialization failure, not 32 assertion failures. `docker compose up --build -d` failed because the Docker executable is absent; both fault scripts rejected the missing-Docker preflight.
+- Java unit/SDK/integration tests and backend/worker JARs: Java/Gradle unavailable.
+- React TSX compilation, production bundle and Nginx/CSP behavior: dependencies unavailable;
+  package registries are outside this environment's permitted network access.
+- Compose runtime, PostgreSQL metric aggregates/NaN behavior, Kafka/failure injection and demos:
+  no Docker. Those conditional live commands were not run against a nonexistent stack.
+- Visual/keyboard/responsive browser QA of the running product: no runnable full stack/build.
+  No screenshots were generated. Layout improvements are implemented but not visually certified.
+- Online dependency advisory scanning and cloud deployment: not executed.
+- No additional throughput runs or giant benchmarks were run; supplied measurements are unchanged.
 
-GitHub CI must still execute migrations/PostgreSQL transaction races, Kafka delivery, worker crash/lease recovery, stale-result rejection, cancellation/retries, backend/scheduler restarts, Java/Python demos, all container startup/readiness paths and observability endpoints. No distributed correctness or production-readiness claim is made. Large load tests were deliberately not run; no benchmark numbers exist.
+## Release recommendation: NOT READY
 
-## Commands executed
+The owner-verified baseline is strong, but this candidate changes the UI and metric queries.
+Missing production frontend build, real DB regression execution and live UI checks are release
+gates, not proof of a code defect and not minor enough to silently waive. Do not tag `v1.0.0`
+until the following checks pass on a capable runner:
 
-The installed Gradle 8.14 launcher used Java 21. The following lists its exact task/options arguments with a portable `gradle` executable name; local tool/cache paths and environment-only JVM settings are intentionally omitted.
+1. Run `.github/workflows/ci.yml` on the candidate branch. It includes all Java tests/JARs,
+   frontend tests/build, Python tests/wheel, Compose readiness, failure injection and demos.
+   Testcontainers failures remain fatal. Review the two new metric integration scenarios.
+2. Start the built console. Verify login/register/sign-out, empty project setup, navigation,
+   project switching during polling, run filters, DAG keyboard selection, attempts and payloads,
+   failed request/retry state, worker fleet, metrics with no samples, and key creation/hiding/revocation.
+   Check both a narrow viewport (around 390px) and desktop; ensure horizontal overflow stays inside
+   tables/graphs. Inspect the console for CSP errors. Use a real stack; don't substitute static mocks.
+3. Run the 100-workflow smoke benchmark to guard delivery/instrumentation after the merge candidate.
+   Repeating the large benchmark is unnecessary for these changes. Retain actual logs/JSON and the
+   already measured intermediate artifacts with exact hardware/configuration when available.
+4. Review the final diff; then merge the validated candidate and create the tag. No merge, GitHub
+   workflow trigger, tag, deployment or release was performed from this environment.
 
-```sh
-# Repository root (launcher used -p dagrion when invoked from its parent):
-gradle --no-daemon :backend:test :sdk:java:test :backend:bootJar :workers:java:bootJar :backend:compileTestJava --rerun-tasks
-# Successful compilation, 19 Java unit tests and JARs.
-gradle --offline --no-daemon :backend:test :sdk:java:test :backend:bootJar :workers:java:bootJar :backend:integrationTest --rerun-tasks
-# Same builds/unit tests passed; final integration task failed at Docker initialization.
-
-PYTHONPATH=sdk/python/src python3 -m unittest discover -s sdk/python/tests -v
-PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -v
-python3 -m compileall -q sdk/python/src workers/python scripts
-python3 -m pip wheel --no-deps --no-build-isolation ./sdk/python -w ../.tools/wheels
-bash -n scripts/load-matrix.sh scripts/profile-scheduler.sh infra/topics.sh
-sh -n gradlew
-javac -d ../.tools/tmp infra/Healthcheck.java
-
-# dashboard/:
-npm ci && npm run build
-timeout 240 npm run build # redundant repeat: exit 124, as recorded above
-
-# Repository root; environment-blocked:
-docker compose up --build -d
-python3 scripts/failure-injection.py
-python3 scripts/verify-stack.py
-```
-
-Configuration parsing used `yaml.safe_load` for source YAML and `json.loads` for Grafana JSON. Java edits were formatted with google-java-format. Both Flyway migrations were byte-compared with the Pass 2 archive and remain unchanged. Archive integrity uses `zipfile.testzip()`; the archive contains source, lockfile, build/container configuration, tests and documentation, not downloaded dependencies or binaries.
-
-## Changes and remaining limitations
-
-- CI pins runtimes, has bounded jobs/steps, waits for service/HTTP/worker readiness, runs both Python demos, retains failure diagnostics and always attempts bounded cleanup. Integration failures remain fatal.
-- Backend/scheduler have a Java HTTP health probe; dependent services wait for backend health. Observability readiness uses real HTTP endpoints. Grafana requires its generated mounted secret file.
-- Integration fixtures clear outbox/quarantine state, serialize independent test cases, bound startup/test duration and isolate wide-workflow result contention from accidental fixture lease expiry. Tests still create real concurrent scheduler threads.
-- Fault verification uses persisted attempt timestamps for parallelism rather than requiring a narrow live-state observation. Recovery timing ends at the replacement claim before separately checking stale-worker detection. HTTP/subprocess failures propagate.
-- SDK fixes cover buffered Kafka records arriving while at capacity, Python shutdown dictionary mutation, producer-startup consumer cleanup, bounded Java error payloads and interrupted Java shutdown cleanup. Ownership, session fencing and database result acknowledgement contracts remain unchanged.
-- Load output is ignored by default, starts timing after observed fleet readiness, records actual starting worker count, and bounds cleanup commands. SQL profiling stops on SQL errors and has statement/lock deadlines.
-
-Known limitations remain: at-least-once execution, cooperative cancellation, shared fleet credentials, per-workflow result serialization/hot-workflow contention, single-broker development Kafka, history-scanning metrics and sequential per-worker lease maintenance. Slow maintenance at high concurrency can expire leases; fencing prevents stale database writes but cannot undo external effects. Poll/claim/commit failures may restart workers rather than recover entirely in process. These are explicit limits, not hidden CI passes.
-
-No executed unit test remains failing. Docker-backed runtime validation is the material unresolved verification gap. Stop here; Pass 3 is not included.
+The README, interview guide and resume bullets distinguish local evidence from production
+claims. The absence of a new release tag does not invalidate the supplied baseline measurements.
