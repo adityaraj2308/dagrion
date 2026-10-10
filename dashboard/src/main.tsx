@@ -1,56 +1,152 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 import {Metrics} from './Metrics';
-type Row=Record<string,any>;
-const names=['ProcessPayment','ReserveInventory','GenerateInvoice','CreateShipment','SendNotification'];
-const demo={tasks:names.map((type,i)=>({key:type,type,dependsOn:i<2?[]:i===2?names.slice(0,2):[names[i-1]],retry:{maxAttempts:4,initialDelay:1000,multiplier:2,maxDelay:10000},timeoutSeconds:180}))};
-function Badge({state}:{state:string}) {return <span className={'badge '+state}>{state}</span>}
-function Graph({run,onTask}:{run:Row,onTask:(t:Row)=>void}) {
- const tasks:Row[]=run.tasks||[],deps:Row[]=run.dependencies||[];const levels:Record<string,number>={};
- for(let i=0;i<tasks.length;i++) for(const t of tasks){const parents=deps.filter(d=>d.task_key===t.task_key);if(parents.every(d=>levels[d.depends_on]!==undefined))levels[t.task_key]=parents.length?Math.max(...parents.map(d=>levels[d.depends_on]))+1:0;}
- const counts:Record<number,number>={};const positions:Record<string,{x:number,y:number}>={};
- tasks.forEach(t=>{const l=levels[t.task_key]||0;const row=counts[l]||0;counts[l]=row+1;positions[t.task_key]={x:20+l*220,y:25+row*110};});
- const width=Math.max(760,(Math.max(0,...Object.values(levels))+1)*220),height=Math.max(240,...Object.values(counts).map(n=>n*110+30));
- return <div className="graph"><svg viewBox={`0 0 ${width} ${height}`} style={{minWidth:width}} role="img" aria-label="Workflow dependency graph"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#7a8d9b"/></marker></defs>{deps.map((d,i)=>{const a=positions[d.depends_on],b=positions[d.task_key];return a&&b?<path key={i} d={`M${a.x+180},${a.y+32} C${a.x+205},${a.y+32} ${b.x-25},${b.y+32} ${b.x},${b.y+32}`} fill="none" stroke="#7a8d9b" strokeWidth="1.5" markerEnd="url(#arrow)"/>:null})}{tasks.map(t=>{const p=positions[t.task_key];return <g key={t.id} role="button" tabIndex={0} aria-label={`Inspect ${t.task_key}`} onKeyDown={e=>e.key==='Enter'&&onTask(t)} onClick={()=>onTask(t)} transform={`translate(${p.x},${p.y})`}><rect width="180" height="66" rx="9" fill="#172a35" stroke={t.status==='SUCCEEDED'?'#64d8ab':t.status==='RUNNING'?'#d1ff75':'#47616d'}/><text x="12" y="26" fill="#eef3f1" fontSize="13">{t.task_key}</text><text x="12" y="47" fill="#a6babf" fontSize="10">{t.status} · attempt {t.attempt_count}</text></g>})}</svg></div>;
+import {Badge, Empty, Table} from './components/Common';
+import {RunList} from './components/RunList';
+import {RunDetail} from './components/RunDetail';
+import {Definitions, example, exampleInput} from './components/Definitions';
+import {dateTime, type Row} from './format';
+
+const pages = ['Overview', 'Workflow Definitions', 'Workflow Runs', 'Workers', 'Dead Letter Tasks', 'Metrics', 'Projects / API Keys'];
+class StaleResponse extends Error {}
+
+function App() {
+  const [token, setToken] = useState(() => sessionStorage.getItem('dagrion-token') || '');
+  const [email, setEmail] = useState(''), [password, setPassword] = useState('');
+  const [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [page, setPage] = useState('Overview');
+  const [projects, setProjects] = useState<Row[]>([]), [project, setProject] = useState('');
+  const [rows, setRows] = useState<Row[]>([]), [runs, setRuns] = useState<Row[]>([]), [schedules, setSchedules] = useState<Row[]>([]);
+  const [run, setRun] = useState<Row | null>(null), [selected, setSelected] = useState<Row | null>(null), [attempts, setAttempts] = useState<Row[]>([]);
+  const [name, setName] = useState(''), [input, setInput] = useState(exampleInput);
+  const actionLock = useRef(false);
+  const context = useRef('');
+  context.current = `${token}:${project}:${page}`;
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const signOut = useCallback(() => {
+    sessionStorage.removeItem('dagrion-token');
+    setToken(''); setPassword(''); setProjects([]); setProject(''); setRuns([]); setRows([]);
+    setRun(null); setSelected(null); setAttempts([]); setNotice(''); setError(''); setName(''); setInput(exampleInput);
+    setPage('Overview'); setLastUpdated(null); setProjectsLoaded(false);
+  }, []);
+
+  const api = useCallback(async (path: string, method = 'GET', body?: unknown, extra: Record<string, string> = {}) => {
+    const scope = context.current;
+    const response = await fetch('/api' + path, {method, signal: AbortSignal.timeout(15000), headers: {'Content-Type': 'application/json', ...(token ? {Authorization: 'Bearer ' + token} : {}), ...extra}, body: body === undefined ? undefined : JSON.stringify(body)});
+    const text = await response.text();
+    if (scope !== context.current) throw new StaleResponse();
+    if (!response.ok) {
+      if (response.status === 401 && token) signOut();
+      const messages: Record<number, string> = {401: 'Sign in again; credentials were rejected or the session expired.', 403: 'You do not have permission for this operation.', 404: 'This resource is unavailable.', 409: 'The request conflicts with existing data.', 429: 'Too many requests. Wait a minute and try again.'};
+      let detail = '';
+      try {detail = JSON.parse(text).error || '';} catch { /* Do not expose proxy HTML. */ }
+      throw new Error(messages[response.status] || detail || `Request failed (${response.status}).`);
+    }
+    return text ? JSON.parse(text) : null;
+  }, [token, signOut]);
+
+  async function act(fn: () => Promise<void>) {
+    if (actionLock.current) return;
+    actionLock.current = true; setBusy(true); setError('');
+    try {await fn();} catch (failure) {
+      if (!(failure instanceof StaleResponse)) setError(failure instanceof Error ? failure.message : 'Request failed.');
+    } finally {actionLock.current = false; setBusy(false);}
+  }
+
+  const loadProjects = useCallback(async () => {
+    const values = await api('/projects'); setProjects(values); setProjectsLoaded(true);
+    setProject(current => current || values[0]?.id || '');
+  }, [api]);
+
+  const refresh = useCallback(async () => {
+    if (!project && page !== 'Workers') {setLoading(false); return;}
+    const paths = page === 'Workflow Definitions' ? [`/projects/${project}/definitions`, `/projects/${project}/schedules`]
+      : page === 'Workers' ? ['/workers'] : page === 'Dead Letter Tasks' ? [`/projects/${project}/dead-letters`]
+      : page === 'Projects / API Keys' ? [`/projects/${project}/keys`] : [];
+    const [currentRuns, values, detail, history] = await Promise.all([
+      project ? api(`/projects/${project}/runs`) : Promise.resolve([]),
+      Promise.all(paths.map(path => api(path))),
+      run?.id ? api(`/runs/${run.id}`) : Promise.resolve(null),
+      selected?.id ? api(`/tasks/${selected.id}/attempts`) : Promise.resolve([]),
+    ]);
+    setRuns(currentRuns); setRows(values[0] || []); setSchedules(values[1] || []);
+    if (detail) {setRun(detail); setSelected(selected ? detail.tasks.find((task: Row) => task.id === selected.id) || null : null); setAttempts(history);}
+    setLastUpdated(new Date()); setLoading(false);
+  }, [api, project, page, run?.id, selected?.id]);
+
+  useEffect(() => {
+    if (!token) return;
+    void loadProjects().catch(failure => {if (!(failure instanceof StaleResponse)) {setError(String(failure)); setLoading(false);}});
+  }, [token, loadProjects]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true, inFlight = false;
+    setLoading(true);
+    const update = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {await refresh();} catch (failure) {if (active && !(failure instanceof StaleResponse)) {setError(String(failure)); setLoading(false);}} finally {inFlight = false;}
+    };
+    void update();
+    const timer = window.setInterval(() => {if (!document.hidden) void update();}, 2500);
+    return () => {active = false; window.clearInterval(timer);};
+  }, [token, refresh]);
+  useEffect(() => {heading.current?.focus();}, [page]);
+
+  function navigate(next: string) {
+    setPage(next); setRows([]); setRun(null); setSelected(null); setAttempts([]); setNotice(''); setError(''); setLastUpdated(null);
+  }
+  async function inspect(value: Row) {
+    const detail = await api(`/runs/${value.id}`);
+    setRun(detail); setSelected(null); setAttempts([]); setPage('Workflow Run Detail');
+  }
+  async function selectTask(task: Row) {
+    const history = await api(`/tasks/${task.id}/attempts`); setSelected(task); setAttempts(history);
+  }
+  async function auth(register: boolean) {
+    const result = await api('/auth/' + (register ? 'register' : 'login'), 'POST', {email, password});
+    setPassword(''); sessionStorage.setItem('dagrion-token', result.token); setToken(result.token);
+  }
+
+  if (!token) return <main className="login">
+    <div className="brand"><b aria-hidden="true">◈</b> DAGRION</div><small className="eyebrow">WORKFLOW CONTROL PLANE</small>
+    <h1>Every task.<br/>A durable record.</h1><p>Inspect workflow dependencies, worker ownership and recovery from one execution console.</p>
+    <form onSubmit={e => {e.preventDefault(); const register = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'register'; void act(() => auth(register));}}>
+      <fieldset disabled={busy}><label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required/></label><label>Password <small>12–72 characters</small><input type="password" autoComplete="current-password" minLength={12} maxLength={72} value={password} onChange={e => setPassword(e.target.value)} required/></label><div className="actions"><button type="submit" value="login">Sign in</button><button type="submit" value="register" className="secondary">Create account</button></div></fieldset>
+    </form>{busy && <p role="status">Authenticating…</p>}{error && <p className="error" role="alert">{error}</p>}<div className="login-note">PostgreSQL durable state <span>·</span> Kafka transport<br/>At-least-once execution · Idempotent effects belong to your application</div>
+  </main>;
+
+  return <div className="layout">
+    <a className="skip-link" href="#content">Skip to content</a>
+    <aside><div className="brand"><b aria-hidden="true">◈</b> DAGRION</div><small className="nav-label">CONTROL PLANE</small>
+      <nav aria-label="Main navigation">{pages.map((item, i) => <button key={item} aria-current={page === item || item === 'Workflow Runs' && page === 'Workflow Run Detail' ? 'page' : undefined} className={page === item || item === 'Workflow Runs' && page === 'Workflow Run Detail' ? 'active' : ''} onClick={() => navigate(item)}><span aria-hidden="true">{['◫', '◇', '↗', '◎', '⚑', '▥', '⚙'][i]}</span>{item}</button>)}</nav>
+      <div className="aside-bottom"><strong>Execution console</strong><small>Inspect · Diagnose · Recover</small><button className="secondary" onClick={signOut}>Sign out</button></div>
+    </aside>
+    <main id="content"><header><div><small className="eyebrow">{projects.find(item => item.id === project)?.name || 'WORKSPACE'}</small><h1 ref={heading} tabIndex={-1}>{page}</h1><p className="sync-status">{loading ? 'Loading observations…' : lastUpdated ? `Last refreshed ${lastUpdated.toLocaleTimeString()}` : 'Choose or create a project'}</p></div><label className="project-picker">Current project<select value={project} onChange={e => {setProject(e.target.value); setRuns([]); navigate(page === 'Workflow Run Detail' ? 'Workflow Runs' : page);}}><option value="">Select project</option>{projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></header>
+      {error && <div className="error" role="alert"><p>{error}</p><small>A failed write response may be ambiguous. Check existing runs before repeating a launch.</small><div className="actions"><button className="secondary" onClick={() => void act(async () => {await loadProjects(); await refresh();})}>Retry read</button><button className="link" onClick={() => setError('')}>Dismiss</button></div></div>}
+      {notice && <div className="notice" role="status"><p>Copy this key now. It will not be shown again.</p><pre>{notice}</pre><button className="secondary" onClick={() => setNotice('')}>Hide key</button></div>}
+      {busy && <p className="busy" role="status">Processing request…</p>}
+      <fieldset className="workspace-content" disabled={busy} aria-busy={busy || loading}>
+        {(!projects.length || page === 'Projects / API Keys') && projectsLoaded && !loading && <section><h2>Create a project</h2><p>Group definitions, executions and application credentials within a project.</p><form className="actions" onSubmit={e => {e.preventDefault(); void act(async () => {const value = await api('/projects', 'POST', {name}); await loadProjects(); setProject(value.id); setName('');});}}><label>Project name<input required maxLength={120} placeholder="e.g. Data pipelines" value={name} onChange={e => setName(e.target.value)}/></label><button>Create project</button></form></section>}
+        {!project && projects.length > 0 && page !== 'Workers' && <section><Empty title="Select a project">Use the workspace selector to inspect executions and manage definitions.</Empty></section>}
+        {project && page === 'Overview' && <><div className="stats">{[['Recent runs', runs.length], ['In progress', runs.filter(item => item.status === 'RUNNING').length], ['Succeeded', runs.filter(item => item.status === 'SUCCEEDED').length], ['Failed', runs.filter(item => item.status === 'FAILED').length]].map(([label, value]) => <section key={label}><small>{label}</small><strong>{loading ? '—' : value}</strong><span>Within latest 100 runs</span></section>)}</div><section className="hero"><div><small className="eyebrow">EXAMPLE WORKFLOW</small><h2>See dependency-aware execution.</h2><p>Payment and inventory run in parallel. Invoice, shipment and notification follow. The default input triggers one simulated payment failure to demonstrate retry recovery.</p></div><details><summary>Configure example input</summary><label>Workflow input (JSON)<textarea className="mono" rows={4} value={input} onChange={e => setInput(e.target.value)}/></label></details><button onClick={() => void act(async () => {const definition = await api(`/projects/${project}/definitions`, 'POST', {name: 'E-commerce ' + new Date().toISOString()}); const version = await api(`/definitions/${definition.id}/versions`, 'POST', example); await inspect(await api(`/projects/${project}/runs`, 'POST', {versionId: version.id, input: JSON.parse(input)}, {'Idempotency-Key': crypto.randomUUID()}));})}>Launch example workflow →</button></section></>}
+        {(loading || !projectsLoaded) && <div className="loading" role="status">Fetching the latest database observations…</div>}
+        {project && !loading && ['Overview', 'Workflow Runs'].includes(page) && <RunList key={project} runs={runs} inspect={value => void act(() => inspect(value))}/>}
+        {page === 'Workflow Run Detail' && run && <RunDetail run={run} selected={selected} attempts={attempts} select={task => void act(() => selectTask(task))} cancel={() => {if (window.confirm('Cancel this workflow? In-flight external effects cannot be undone.')) void act(async () => {await api(`/runs/${run.id}/cancel`, 'POST', {}); await refresh();});}} replay={() => {if (window.confirm('Replay all tasks with new effect keys? Previously successful effects may run again.')) void act(async () => {await inspect(await api(`/runs/${run.id}/retry`, 'POST', {}, {'Idempotency-Key': crypto.randomUUID()}));});}}/>}
+        {project && page === 'Workflow Definitions' && !loading && <Definitions key={project} project={project} definitions={rows} schedules={schedules} api={api} act={act} refresh={refresh} inspect={inspect}/>}
+        {page === 'Workers' && !loading && <section><h2>Registered worker fleet</h2><p>Global fleet visible to signed-in users. Heartbeats run approximately every 3 seconds; stale workers are marked offline after 30 seconds on the next sweep. Registration does not prove Kafka partition assignment.</p>{rows.length ? <Table label="Worker fleet"><thead><tr><th>Worker</th><th>Reported state</th><th>Last heartbeat</th><th>Capabilities</th></tr></thead><tbody>{rows.map(worker => <tr key={worker.id}><td className="mono">{worker.id}</td><td><Badge state={worker.status}/></td><td>{dateTime(worker.last_heartbeat)}</td><td><div className="chips">{(Array.isArray(worker.supported_types) ? worker.supported_types : []).map((type: string) => <span key={type}>{type}</span>)}</div></td></tr>)}</tbody></Table> : <Empty title="No workers registered">Start a Java or Python worker with the configured fleet credentials.</Empty>}</section>}
+        {project && page === 'Dead Letter Tasks' && !loading && <section><h2>Tasks requiring attention</h2><p>Retry budget exhausted or failure marked non-retryable. Inspect the cause before replaying the entire workflow.</p>{rows.length ? rows.map(task => <article className="dead" key={task.id}><div className="section-heading"><h3>{task.task_key}</h3><Badge state={task.status}/></div><p>{task.error || 'No error detail recorded'}</p><button className="link" onClick={() => void act(() => inspect({id: task.run_id}))}>Inspect workflow →</button></article>) : <Empty title="No dead-lettered tasks">No tasks requiring recovery appear in the latest project results.</Empty>}</section>}
+        {project && page === 'Metrics' && <Metrics key={project} project={project} api={api}/>}
+        {project && page === 'Projects / API Keys' && !loading && <section><h2>Application API keys</h2><p>Project-scoped credentials. Only hashes are stored; a new key is shown once.</p><form className="actions" onSubmit={e => {e.preventDefault(); void act(async () => {const key = await api(`/projects/${project}/keys`, 'POST', {name}); setNotice(key.key); setName(''); await refresh();});}}><label>Key name<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Local SDK client"/></label><button>Generate API key</button></form>{rows.length ? <Table label="Application keys"><thead><tr><th>Name</th><th>Created</th><th>State</th><th>Action</th></tr></thead><tbody>{rows.map(key => <tr key={key.id}><td>{key.name}</td><td>{dateTime(key.created_at)}</td><td>{key.revoked_at ? 'Revoked' : 'Active'}</td><td>{!key.revoked_at && <button className="danger" onClick={() => {if (window.confirm(`Revoke ${key.name}? Clients using this key will lose access.`)) void act(async () => {await api(`/projects/${project}/keys/${key.id}`, 'DELETE'); await refresh();});}}>Revoke</button>}</td></tr>)}</tbody></Table> : <Empty title="No application keys">Create a key when an application needs access to this project.</Empty>}</section>}
+      </fieldset>
+      <footer>PostgreSQL is the source of truth <span>·</span> At-least-once execution <span>·</span> Times shown in your local timezone</footer>
+    </main>
+  </div>;
 }
-function App(){
- const [token,setToken]=useState(sessionStorage.getItem('dagrion-token')||'');
- const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [page,setPage]=useState('Overview'),[projects,setProjects]=useState<Row[]>([]),[project,setProject]=useState(''),[rows,setRows]=useState<Row[]>([]),[runs,setRuns]=useState<Row[]>([]);
- const [run,setRun]=useState<Row|null>(null),[selected,setSelected]=useState<Row|null>(null),[attempts,setAttempts]=useState<Row[]>([]);
- const [scheduledAt,setScheduledAt]=useState(''),[limit,setLimit]=useState(16),[timeout,setTimeout]=useState(3600),[interval,setIntervalSeconds]=useState(3600),[schedules,setSchedules]=useState<Row[]>([]);
- const [name,setName]=useState(''),[definition,setDefinition]=useState(''),[versions,setVersions]=useState<Row[]>([]),[version,setVersion]=useState(''),[spec,setSpec]=useState(JSON.stringify(demo,null,2)),[input,setInput]=useState('{"orderId":"order-1001","failOnce":true,"delayMs":2000}');
- async function api(path:string,method='GET',body?:unknown,extra:Record<string,string>={}){const response=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body)});if(!response.ok){if(response.status===401&&token){sessionStorage.removeItem('dagrion-token');setToken('')}throw new Error(`Request failed (${response.status}): ${await response.text()}`)}const text=await response.text();return text?JSON.parse(text):null;}
- async function act(fn:()=>Promise<void>){setError('');setNotice('');try{await fn()}catch(e){setError(e instanceof Error?e.message:'Request failed')}}
- async function loadProjects(){const p=await api('/projects');setProjects(p);if(!project&&p.length)setProject(p[0].id)}
- async function refresh(){
-  if(!project)return;
-  const r=await api(`/projects/${project}/runs`);setRuns(r);
-  if(page==='Workflow Definitions'){setRows(await api(`/projects/${project}/definitions`));setSchedules(await api(`/projects/${project}/schedules`));}
-  if(page==='Workers')setRows(await api('/workers'));
-  if(page==='Dead Letter Tasks')setRows(await api(`/projects/${project}/dead-letters`));
-  if(page==='Projects / API Keys')setRows(await api(`/projects/${project}/keys`));
-  if(run){const updated=await api(`/runs/${run.id}`);setRun(updated);if(selected){setSelected(updated.tasks.find((t:Row)=>t.id===selected.id));setAttempts(await api(`/tasks/${selected.id}/attempts`))}}
- }
- useEffect(()=>{if(token)void act(loadProjects)},[token]);
- useEffect(()=>{if(!token)return;void act(refresh);const timer=setInterval(()=>{void refresh().catch(e=>setError(e.message))},2500);return()=>clearInterval(timer)},[token,project,page,run?.id,selected?.id]);
- async function auth(register:boolean){const r=await api('/auth/'+(register?'register':'login'),'POST',{email,password});sessionStorage.setItem('dagrion-token',r.token);setToken(r.token)}
- async function inspect(r:Row){setSelected(null);setRun(await api(`/runs/${r.id}`));setPage('Workflow Run Detail')}
- async function selectTask(t:Row){setSelected(t);setAttempts(await api(`/tasks/${t.id}/attempts`))}
- async function installDemo(){const d=await api(`/projects/${project}/definitions`,'POST',{name:'E-commerce '+new Date().toISOString()});const v=await api(`/definitions/${d.id}/versions`,'POST',demo);const r=await api(`/projects/${project}/runs`,'POST',{versionId:v.id,input:JSON.parse(input)},{'Idempotency-Key':crypto.randomUUID()});await inspect(r)}
- if(!token)return <main className="login"><div className="brand"><b>◈</b> DAGRION <span>PASS 02</span></div><h1>Durable work.<br/>Visible progress.</h1><p>Orchestrate dependencies, recover failed workers,<br/>and keep your applications moving.</p><form onSubmit={e=>{e.preventDefault();void act(()=>auth(false))}}><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Password · 12–72 characters<input type="password" minLength={12} maxLength={72} value={password} onChange={e=>setPassword(e.target.value)} required/></label><div className="actions"><button>Sign in</button><button type="button" className="secondary" onClick={()=>void act(()=>auth(true))}>Create account</button></div></form>{error&&<p className="error">{error}</p>}<small>PostgreSQL durable state · Kafka delivery · At-least-once execution</small></main>;
- const pages=['Overview','Workflow Definitions','Workflow Runs','Workers','Dead Letter Tasks','Metrics','Projects / API Keys'];
- return <div className="layout"><aside><div className="brand"><b>◈</b> DAGRION</div><small>WORKFLOW CONTROL</small><nav>{pages.map((p,i)=><button key={p} className={page===p?'active':''} onClick={()=>{setPage(p);setRows([]);setRun(null);setSelected(null)}}><span>{['◫','◇','↗','◎','⚑','▥','⚙'][i]}</span>{p}</button>)}</nav><div className="aside-bottom"><span className="dot"/> Durable execution<br/><small>PASS 2 · LOCAL DEVELOPMENT</small><button className="secondary" onClick={()=>{sessionStorage.removeItem('dagrion-token');setToken('')}}>Sign out</button></div></aside><main><header><div><small>WORKSPACE / {projects.find(p=>p.id===project)?.name||'GET STARTED'}</small><h1>{page}</h1></div><select aria-label="Project" value={project} onChange={e=>{setProject(e.target.value);setRun(null);setSelected(null);setDefinition('');setVersions([])}}><option value="">Select project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></header>{error&&<p className="error" role="alert">{error}</p>}{notice&&<pre className="notice">{notice}</pre>}
- {(!projects.length||page==='Projects / API Keys')&&<section><h2>Create a project</h2><div className="actions"><input placeholder="Project name" value={name} onChange={e=>setName(e.target.value)}/><button onClick={()=>void act(async()=>{const p=await api('/projects','POST',{name});await loadProjects();setProject(p.id);setName('')})}>Create project</button></div></section>}
- {project&&page==='Metrics'&&<Metrics project={project} api={api}/>}
- {project&&page==='Overview'&&<><div className="stats">{[['Total runs',runs.length],['In progress',runs.filter(r=>r.status==='RUNNING').length],['Succeeded',runs.filter(r=>r.status==='SUCCEEDED').length],['Failed',runs.filter(r=>r.status==='FAILED').length]].map(([label,n])=><section key={label}><small>{label}</small><strong>{n}</strong><span>Latest 100 runs</span></section>)}</div><section className="hero"><small>YOUR FIRST WORKFLOW</small><h2>From order placed to customer notified.</h2><p>Payment and inventory run in parallel. Invoice, shipment, and notification follow in dependency order.</p><label>Workflow input<textarea rows={3} value={input} onChange={e=>setInput(e.target.value)}/></label><button onClick={()=>void act(installDemo)}>Launch e-commerce demo ↗</button></section></>}
- {project&&['Overview','Workflow Runs'].includes(page)&&<section><h2>Workflow runs <small>UPDATES EVERY 2.5s</small></h2><table><thead><tr><th>Run</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody>{runs.map(r=><tr key={r.id}><td className="mono">{r.id.slice(0,12)}</td><td><Badge state={r.status}/></td><td>{new Date(r.created_at).toLocaleString()}</td><td><button className="link" onClick={()=>void act(()=>inspect(r))}>Inspect →</button></td></tr>)}</tbody></table>{!runs.length&&<p className="empty">No runs yet. Launch the demo to see the engine in action.</p>}</section>}
- {page==='Workflow Run Detail'&&run&&<><section><div className="actions"><h2 className="mono">{run.id}</h2><Badge state={run.status}/>{run.status==='RUNNING'&&<button className="danger" onClick={()=>void act(async()=>{await api(`/runs/${run.id}/cancel`,'POST',{});await refresh()})}>Cancel workflow</button>}</div>{['FAILED','CANCELLED'].includes(run.status)&&<div><p>Replay creates a new workflow and new task idempotency keys. Previously successful external effects may run again.</p><button onClick={()=>void act(async()=>{const next=await api(`/runs/${run.id}/retry`,'POST',{}, {'Idempotency-Key':crypto.randomUUID()});await inspect(next)})}>Replay entire workflow</button></div>}<p>Concurrency limit: {run.max_concurrency} · Scheduled: {run.scheduled_at} · Deadline: {run.deadline}</p><p>Click a task to inspect its attempts. Arrows represent required successful dependencies.</p><Graph run={run} onTask={t=>void act(()=>selectTask(t))}/></section>{selected&&<section><h2>{selected.task_key} <Badge state={selected.status}/></h2><div className="facts"><span>Attempts <b>{selected.attempt_count}</b></span><span>Execution retries <b>{Math.max(0,(selected.execution_count||0)-1)}</b></span><span>Created <b>{selected.created_at}</b></span><span>Finished <b>{selected.finished_at||'—'}</b></span></div>{selected.error&&<p className="error">{selected.error}</p>}<table><thead><tr><th>Attempt / ID</th><th>Worker</th><th>State</th><th>Timestamps / error</th></tr></thead><tbody>{attempts.map(a=><tr key={a.id}><td>#{a.number}<small className="mono block">{a.id}</small></td><td>{a.worker_id||'Unclaimed'}<small className="block mono">Session {a.session_id||'—'}</small></td><td><Badge state={a.status}/></td><td><small>Dispatch {a.dispatched_at}<br/>Start {a.started_at||'—'}<br/>End {a.finished_at||'—'}<br/>Duration {a.started_at ? ((new Date(a.finished_at||Date.now()).getTime()-new Date(a.started_at).getTime())/1000).toFixed(2)+'s' : '—'}<br/>Result acknowledged {a.result_received_at||'—'}<br/>{a.failure_kind}<br/>{a.error}</small></td></tr>)}</tbody></table><h3>Workflow input</h3><pre>{JSON.stringify(run.input,null,2)}</pre><h3>Direct dependency outputs</h3><pre>{JSON.stringify(Object.fromEntries(run.dependencies.filter((d:Row)=>d.task_key===selected.task_key).map((d:Row)=>[d.depends_on,run.tasks.find((t:Row)=>t.task_key===d.depends_on)?.output])),null,2)}</pre><h3>Output</h3><pre>{JSON.stringify(selected.output,null,2)||'No output yet'}</pre></section>}</>}
- {project&&page==='Workflow Definitions'&&<><section><h2>Definitions</h2><div className="actions"><input placeholder="Definition name" value={name} onChange={e=>setName(e.target.value)}/><button onClick={()=>void act(async()=>{await api(`/projects/${project}/definitions`,'POST',{name});setName('');await refresh()})}>Create definition</button></div><div className="definition-list">{rows.map(d=><button className={definition===d.id?'':'secondary'} key={d.id} onClick={()=>void act(async()=>{setDefinition(d.id);const v=await api(`/definitions/${d.id}/versions`);setVersions(v);setVersion(v[0]?.id||'')})}>{d.name}</button>)}</div></section>{definition&&<section><h2>Immutable workflow versions</h2><p>Edit the task specification to publish a new version. Existing runs retain their original version.</p><textarea rows={15} className="mono" value={spec} onChange={e=>setSpec(e.target.value)}/><button onClick={()=>void act(async()=>{const v=await api(`/definitions/${definition}/versions`,'POST',JSON.parse(spec));setVersion(v.id);setVersions(await api(`/definitions/${definition}/versions`));setNotice('Version published')})}>Publish version</button><hr/><h3>Start a workflow run</h3><select aria-label="Version" value={version} onChange={e=>setVersion(e.target.value)}>{versions.map(v=><option key={v.id} value={v.id}>Version {v.version}</option>)}</select><textarea rows={3} value={input} onChange={e=>setInput(e.target.value)}/><div className="actions"><label>Start at (optional)<input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)}/></label><label>Concurrency<input type="number" min="1" max="1000" value={limit} onChange={e=>setLimit(Number(e.target.value))}/></label><label>Workflow timeout (seconds)<input type="number" min="1" max="604800" value={timeout} onChange={e=>setTimeout(Number(e.target.value))}/></label></div><button disabled={!version} onClick={()=>void act(async()=>{const r=await api(`/projects/${project}/runs`,'POST',{versionId:version,input:JSON.parse(input),scheduledAt:scheduledAt?new Date(scheduledAt).toISOString():null,maxConcurrency:limit,timeoutSeconds:timeout},{'Idempotency-Key':crypto.randomUUID()});await inspect(r)})}>Start run</button><hr/><h3>Recurring workflow</h3><p>Fixed intervals, with missed intervals coalesced after an outage.</p><div className="actions"><label>Interval (seconds)<input type="number" min="10" value={interval} onChange={e=>setIntervalSeconds(Number(e.target.value))}/></label><button disabled={!version} onClick={()=>void act(async()=>{await api(`/projects/${project}/schedules`,'POST',{versionId:version,input:JSON.parse(input),intervalSeconds:interval,firstFireAt:scheduledAt?new Date(scheduledAt).toISOString():new Date().toISOString()});await refresh()})}>Create schedule</button></div><table><thead><tr><th>Schedule</th><th>Next fire</th><th>Interval</th><th></th></tr></thead><tbody>{schedules.map(s=><tr key={s.id}><td className="mono">{s.id.slice(0,12)}</td><td>{s.next_fire_at}</td><td>{s.interval_seconds}s</td><td>{s.enabled?<button className="danger" onClick={()=>void act(async()=>{await api(`/projects/${project}/schedules/${s.id}`,'DELETE');await refresh()})}>Disable</button>:'Disabled'}</td></tr>)}</tbody></table></section>}</>}
- {page==='Workers'&&<section><h2>Worker fleet</h2><p>Workers advertise capabilities and send heartbeats every 3 seconds. Offline detection occurs after 30 seconds.</p><table><thead><tr><th>Worker ID</th><th>Status</th><th>Last heartbeat</th><th>Supported types</th></tr></thead><tbody>{rows.map(w=><tr key={w.id}><td>{w.id}</td><td><Badge state={w.status}/></td><td>{w.last_heartbeat}</td><td><small>{typeof w.supported_types==='object'?JSON.stringify(w.supported_types):w.supported_types}</small></td></tr>)}</tbody></table></section>}
- {page==='Dead Letter Tasks'&&<section><h2>Exhausted tasks</h2><p>These tasks exhausted their retry budget. Inspect the cause, then start a new workflow with a new idempotency key.</p>{rows.map(t=><div className="dead" key={t.id}><b>{t.task_key}</b><Badge state={t.status}/><p>{t.error}</p><button className="link" onClick={()=>void act(()=>inspect({id:t.run_id}))}>Inspect workflow →</button></div>)}{!rows.length&&<p className="empty">No dead-lettered tasks.</p>}</section>}
- {project&&page==='Projects / API Keys'&&<section><h2>Application API keys</h2><p>Keys are project-scoped and stored as SHA-256 hashes. New keys are shown once.</p><div className="actions"><input value={name} onChange={e=>setName(e.target.value)} placeholder="Key name"/><button onClick={()=>void act(async()=>{const k=await api(`/projects/${project}/keys`,'POST',{name});setNotice('Copy this key now: '+k.key);await refresh()})}>Generate API key</button></div><table><thead><tr><th>Name</th><th>Created</th><th>State</th><th></th></tr></thead><tbody>{rows.map(k=><tr key={k.id}><td>{k.name}</td><td>{k.created_at}</td><td>{k.revoked_at?'Revoked':'Active'}</td><td>{!k.revoked_at&&<button className="danger" onClick={()=>void act(async()=>{await api(`/projects/${project}/keys/${k.id}`,'DELETE');await refresh()})}>Revoke</button>}</td></tr>)}</tbody></table></section>}
- <footer>At-least-once execution · PostgreSQL is the source of truth · Dagrion Pass 2</footer></main></div>;
-}
+
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

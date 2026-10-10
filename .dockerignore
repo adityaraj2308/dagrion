@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+.runtime
+**/node_modules
+**/build
+**/__pycache__
+**/*.egg-info
+**/.venv
+.gradle
+.artifacts
+benchmark-results
+**/dist
+*.zip

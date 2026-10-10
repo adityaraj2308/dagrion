@@ -339,7 +339,7 @@ def main():
     # dependency order.
     subprocess.run(
         [
-            'python3',
+            __import__('sys').executable,
             'scripts/verify-stack.py'
         ],
         check=True,

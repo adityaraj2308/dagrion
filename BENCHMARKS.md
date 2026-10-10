@@ -1,9 +1,60 @@
-# Performance-pass benchmark procedure
+# Local benchmark evidence and reproduction
 
-This pass has **no newly measured distributed throughput, latency or scaling results**.
-The supplied handoff describes a previously green correctness CI and a completed large
-20-worker run; those runs were not reproduced here. Historical scheduling latency is
-invalid and must not be used. New runs require migration V3 and a fresh benchmark project.
+## Current verified measurements
+
+These results were measured locally and supplied by the project owner on 2026-10-10 for
+this release pass. They were not rerun here. The attached source archive identifies commit
+`59ab93af3740eea5f2c1f6771097bafa14b799a7`; raw benchmark JSON/logs and an exact measurement
+commit/hardware manifest were not attached. The tables transcribe supplied evidence, not
+reconstructed harness output. Exact CPU/RAM, OS, Docker/VM resource limits and cache/history
+state are unspecified; do not generalize these rates to a different environment.
+
+**Intermediate workload:** 1,000 workflows, 10 independent zero-delay tasks each, 10,000
+logical tasks per cell. Every final cell: 1,000/1,000 workflows and 10,000/10,000 tasks
+succeeded; 0 workflow failures, 0 submission errors, 0 negative scheduling samples and
+0 invalid timestamp ordering. The final 20-worker rerun supersedes its earlier clock-anomaly run.
+
+| Workers | Elapsed s (approx.) | Tasks/s | Workflows/s | Relative throughput |
+|---:|---:|---:|---:|---:|
+| 1 | 970.594 | 10.302969 | 1.030297 | 1.00× |
+| 5 | 416.718 | 23.997044 | 2.399704 | 2.33× |
+| 20 | 169.672 | 58.937244 | 5.893724 | 5.72× |
+
+| Workers | Scheduling p50 (ms) | p95 (ms) | p99 (ms) |
+|---:|---:|---:|---:|
+| 1 | 6.505 | 19.425 | 30.834 |
+| 5 | 9.108 | 24.776 | 35.390 |
+| 20, final fixed run | 7.007 | 18.858 | 33.011 |
+
+Scheduling here means eligible-to-dispatch insertion, **not** initial scheduler backlog.
+The final 20-worker first-dispatch distribution was p50 **212.849 ms**, p95 **400.788 ms**,
+p99 **665.045 ms**, with zero negative first-dispatch samples. Unsent outbox and project
+schedule queue both ended at zero. First-dispatch percentiles for 1/5 workers were not supplied.
+
+The smoke run completed 100 workflows × 10 tasks = 1,000 tasks with one worker at approximately
+**9.57 tasks/s**: 100/100 workflows and 1,000/1,000 tasks succeeded, zero failures, submission
+errors and negative scheduling samples. No additional smoke percentile or ordering count is invented.
+
+### Interpretation and instrumentation history
+
+Adding workers improved throughput, but 5 workers delivered about 2.33× and 20 workers about
+5.72× the one-worker rate. This is sublinear scaling. Database coordination, workflow locks,
+Kafka assignment, synchronous claim/commit, result processing and receipt-driven capacity
+retention all impose overhead. The source defaults to six task partitions, so 20 registered
+workers do not imply 20 assigned consumers for this workload. These are plausible constraints,
+not a measured decomposition of runtime costs.
+
+The matrix demonstrates eventual successful completion and valid recorded timings for this
+local workload. It does not establish high availability, long-running-task throughput,
+production SLAs, arbitrary DAG performance, linear scaling, or deployment capacity.
+
+Two different timing issues were fixed: V3 replaced transaction-start event defaults with
+operation clocks; the final result handler uses one `GREATEST(clock_timestamp(), started_at)`
+event timestamp for both accepted completion and receipt. A previous 20-worker run had one
+completion-before-start sample during VM wall-clock regression; the final rerun had none.
+This is a write-time causal invariant, not benchmark clamping. Other wall-clock transitions
+are not globally monotonic. Old large-run timing and pre-fix latency figures are obsolete and
+are intentionally excluded from current presentation. Historical stored timestamps are not rewritten.
 
 ## Workload and runs
 
@@ -69,8 +120,8 @@ or silently discarding bad samples. Historical times are not rewritten.
 zero submission errors, complete scheduling samples, and valid ordering. Reaching terminal
 states is insufficient. The SQL sampling interval (default 10s) adds completion observation
 lag and query overhead; it is identical across worker counts. Benchmark checks and SQL
-subprocesses have deadlines. Physical DB clock adjustments can still break wall-clock
-ordering; these are detected, not hidden. HTTP intervals use Python monotonic time.
+subprocesses have deadlines. Accepted completion is bounded by its claim timestamp; physical DB clock adjustments can
+still affect other event ordering. The benchmark detects anomalies rather than hiding them. HTTP intervals use Python monotonic time.
 
 ## Progress, failures and retained evidence
 
@@ -115,6 +166,7 @@ plus table/index statistics and wait classes. It has 10s statement/2s lock bound
 back its read locks. Run during representative load as well as afterwards. End-of-run
 plans for empty queues or successful workflows do not demonstrate in-load behavior.
 
-See `PERFORMANCE_NOTES.md` for the source-level audit and remaining limits. Compare the
-original archive and this candidate on identical runners before claiming a speedup. Use
+See `PERFORMANCE_NOTES.md` for the source-level audit and remaining limits. The matrix above
+compares worker counts, not a controlled before/after code-version experiment. Compare code
+versions on identical runners before claiming a code-change speedup. Use
 V3 event defaults on the baseline if comparing latency: pre-fix samples are not valid.

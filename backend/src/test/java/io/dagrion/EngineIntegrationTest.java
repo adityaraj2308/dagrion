@@ -735,4 +735,24 @@ class EngineIntegrationTest {
     assertEquals(2, db.queryForObject("select count(*) from workflow_run", Integer.class));
   }
 
+  @Autowired MetricsService metrics;
+
+  @Test
+  void missingLatencySamplesAreNotReportedAsZero() {
+    var observation = metrics.collect(project);
+    assertNull(observation.get("scheduling_0.5"));
+    assertEquals(0.0, observation.get("scheduling_samples").doubleValue());
+  }
+
+  @Test
+  void historicalNegativeLatencyRemainsVisibleInMetrics() {
+    UUID run = start();
+    engine.tick(run);
+    db.update("update task_attempt set dispatched_at=eligible_at-interval '1 second' "
+        + "where task_run_id in (select id from task_run where run_id=?)", run);
+    var observation = metrics.collect(project);
+    assertEquals(2.0, observation.get("scheduling_negative_samples").doubleValue());
+    assertTrue(observation.get("scheduling_0.5") < 0);
+  }
+
 }

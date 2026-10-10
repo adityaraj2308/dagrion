@@ -86,6 +86,9 @@ class BenchmarkTests(unittest.TestCase):
             stack.enter_context(patch.object(load, 'attempt_metrics', return_value=metrics))
             stack.enter_context(patch.object(load, 'workflow_metrics', return_value={'negative_first_dispatch': 0, 'first_dispatch_samples': 1}))
             stack.enter_context(patch.object(load, 'diagnostics', return_value={}))
+            # platform may invoke subprocess on Windows; isolate metadata from the fake transport.
+            stack.enter_context(patch.object(load.platform, 'platform', return_value='test-platform'))
+            stack.enter_context(patch.object(load.platform, 'python_version', return_value='3.test'))
             stack.enter_context(patch.object(load.subprocess, 'run'))
             stack.enter_context(patch('builtins.print'))
             load.main()

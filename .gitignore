@@ -1,0 +1,23 @@
+# Local credentials and mounted observability secrets
+.env
+.env.*
+!.env.example
+.runtime/
+*.pem
+*.key
+
+# Build output and local tools
+.gradle/
+**/build/
+**/node_modules/
+**/dist/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.artifacts/
+benchmark-results/
+*.tsbuildinfo
+*.log
+.DS_Store

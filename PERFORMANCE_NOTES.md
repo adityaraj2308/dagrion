@@ -1,7 +1,10 @@
-# Targeted performance and clock audit — 2026-10-09
+# Performance design notes and current evidence
 
-Findings below are source evidence, not sampled CPU profiles or executed PostgreSQL plans.
-Docker/PostgreSQL/working Java were unavailable locally. Runtime validation remains a gate.
+The owner-verified local intermediate matrix now completes at 10.302969, 23.997044 and
+58.937244 tasks/s for 1, 5 and 20 registered workers. See `BENCHMARKS.md` for completion,
+latency and provenance. Those are worker-count comparisons, not isolated measurements of
+each optimization. Source findings below are not a CPU profile or a measured query-plan claim.
+This final polish environment cannot rerun PostgreSQL/Java/Docker verification.
 
 ## Root cause and timestamp audit
 
@@ -25,7 +28,7 @@ V3 changes event defaults to `clock_timestamp()` without editing V1/V2 or repair
 | Task events/outbox creation | DB operation clocks instead of transaction-start defaults. |
 | Outbox `sent_at` | DB clock after all batch broker acknowledgements, persisted when transaction commits. |
 | Claim / attempt `started_at` | DB clock during accepted claim. Handler start is not separately stored. |
-| Attempt `finished_at` / `result_received_at` | DB result-processing times, or finish time from timeout/cancellation. Receipt time is populated only for accepted worker results. Not worker-local handler completion time. |
+| Attempt `finished_at` / `result_received_at` | Accepted results use one `GREATEST(clock_timestamp(), started_at)` event timestamp for both. Timeout/cancellation use their own DB clocks. Receipt time is only populated for accepted results; neither field is worker-local handler completion time. |
 | Task/workflow `finished_at` | DB clock in terminal transition, before transaction commit. |
 | Worker registration/heartbeat | DB operation clock defaults and updates. |
 | HTTP duration / benchmark elapsed | Python monotonic clock; never subtracted from DB wall clocks. |
@@ -36,7 +39,7 @@ No timezone-to-local conversion or precision truncation participates in benchmar
 Metadata defaults unrelated to runtime events (user/project/definition/version/idempotency
 creation) remain transaction timestamps. No handler-only execution duration is claimed.
 The long-transaction regression forces `now()` to be older than readiness and checks dispatch,
-claim and accepted-result order; it still needs real PostgreSQL execution in CI.
+claim and accepted-result order; the owner reports PostgreSQL integration verification after the final performance fix. Final polish adds separate metrics regressions that still need execution in CI.
 
 ## Hot-path changes and safety
 
@@ -92,11 +95,27 @@ Kafka empty-partition lag fix and Java deadline fix are byte-preserved in their 
 
 ## Remaining blockers and validation scope
 
-The 1,000-workflow matrix has not run here. Hardware/network/DB contention, six task partitions,
+The owner ran the 1,000-workflow matrix successfully; it has not been rerun in this final polish environment. Hardware/network/DB contention, six task partitions,
 single result listener, sequential worker claim/commit and 3s receipt capacity retention remain
-plausible bottlenecks. Their relative contribution and the effect of the index/batching/key-lock
-changes must be measured. Static removal of a scan/serial wait is not a throughput result.
+plausible bottlenecks. Their relative contribution and individual index/batching/key-lock
+effects still require controlled profiling. Static removal of a scan/serial wait is not a throughput result.
 
 The profiler is read-only apart from transaction-scoped row locks and does not enable extensions
 or silently tune PostgreSQL. Capture in-load plans, pg_stat_activity and container statistics;
 use representative backlog/history rather than empty end-of-run queues to choose further indexes.
+
+
+## Final clock correction and presentation
+
+After V3, a local VM clock regression still produced one accepted completion earlier than
+its claim. The current `AttemptService.result()` creates a single causal event timestamp
+bounded by `started_at`, and writes that exact value to finish and receipt. The final
+20-worker rerun had zero invalid ordering. This invariant is preserved unchanged in the
+product-polish patch. It does not provide a globally monotonic database clock or change
+lease validity, and it is not a read-time clamp of latency measurements.
+
+Dashboard metrics now return null for empty latency distributions (Prometheus NaN), preserve
+negative historical observations, and expose sample/negative-sample counts in the project API.
+Three stage aggregate queries replace nine percentile queries. This is a reporting correction,
+not a newly benchmarked engine optimization. The benchmark harness and execution semantics
+are unchanged in this final pass.

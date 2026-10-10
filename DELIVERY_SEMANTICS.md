@@ -5,10 +5,10 @@ Dagrion provides **at-least-once execution**, not exactly-once effects. Applicat
 ## Message flow
 
 1. Scheduler commits task attempt, task state, lease and outbox atomically in PostgreSQL.
-2. Publisher locks unsent rows with `SKIP LOCKED`, sends Kafka with `acks=all`/producer idempotence, waits for acknowledgment, and marks sent. A crash between broker send and database commit repeats the message.
+2. Publisher locks unsent rows with `SKIP LOCKED`, sends Kafka with `acks=all`/producer idempotence, queues a bounded batch of up to 100 sends, waits for all acknowledgments, and batches sent markers in the same transaction. A crash between broker send and database commit repeats the message.
 3. A worker consumes with auto-commit disabled, claims by attempt/worker/session over HTTP, submits accepted execution, and commits the dispatch offset. Once claimed, the durable lease owns recovery even if that offset is committed before execution ends.
 4. Generic handlers receive input, direct dependency outputs, attempt count, and stable task-run effect key.
-5. Worker publishes result and keeps renewing ownership. Result consumer validates the envelope, locks/updates PostgreSQL, then acknowledges Kafka. Worker polls a database receipt; only a terminal receipt or rejected ownership releases result-pending capacity.
+5. The Java worker publishes immediately after execution and retries during maintenance; the Python worker publishes during maintenance. Both keep renewing ownership while results are pending. Result consumer validates the envelope, locks/updates PostgreSQL, then acknowledges Kafka. Worker polls a database receipt; only a terminal receipt or rejected ownership releases result-pending capacity.
 6. Duplicate/stale results make no transition. Invalid envelopes are inserted once into `rejected_result` keyed by topic/partition/offset; only hash/reason are retained. Database/network failures propagate and retry without acknowledging the offset.
 
 ## Topics
@@ -24,7 +24,7 @@ Ordering is per task partition key, not per workflow. Dependencies and current o
 
 ## Envelopes
 
-Dispatch fields remain compatible with Pass 1:
+Dispatch envelope:
 
 ```json
 {"attemptId":"uuid","taskRunId":"uuid","runId":"uuid","taskKey":"BuildIndex","type":"BuildIndex","attempt":1,"idempotencyKey":"stable-task-run-uuid","input":{},"dependencies":{}}
@@ -36,11 +36,11 @@ Result v2 adds a required session and optional failure classification:
 {"attemptId":"uuid","workerId":"worker-a","sessionId":"process-uuid","success":false,"retryable":false,"output":{},"error":"Invalid dataset"}
 ```
 
-Missing `retryable` means true. Missing ownership fields or a non-boolean success flag are malformed. Outputs must be JSON objects <=64 KiB. Error strings are bounded in persisted attempts. Registration sends `{workerId,supportedTypes,sessionId}`; claim/renew/receipt send `{attemptId,workerId,sessionId}`; heartbeat/offline send `{sessionId}`. Workers from both languages follow the same protocol. Upgrade Pass 1 workers together with the backend; ownership fields are intentionally required rather than silently bypassed for old clients.
+Missing `retryable` means true. Missing ownership fields or a non-boolean success flag are malformed. Outputs must be JSON objects <=64 KiB. Error strings are bounded in persisted attempts. Registration sends `{workerId,supportedTypes,sessionId}`; claim/renew/receipt send `{attemptId,workerId,sessionId}`; heartbeat/offline send `{sessionId}`. Workers from both languages follow the same protocol. Upgrade older workers together with the backend; ownership fields are intentionally required rather than silently bypassed for old clients.
 
 ## Idempotency namespaces
 
-User start keys contain 1–200 visible ASCII characters and are scoped to a project. Canonical object-key ordering ensures equivalent object ordering hashes identically; array order and numeric representations remain meaningful. Start time, timeout and concurrency options participate in the digest when explicitly supplied. Default requests retain their V1 hash, so an existing key still resolves after migration. Keys have no expiry in this pass.
+User start keys contain 1–200 visible ASCII characters and are scoped to a project. Canonical object-key ordering ensures equivalent object ordering hashes identically; array order and numeric representations remain meaningful. Start time, timeout and concurrency options participate in the digest when explicitly supplied. Default requests retain their V1 hash, so an existing key still resolves after migration. Keys have no expiry. Transaction-scoped per-project/key advisory locking orders competing submissions; the database unique key and request digest remain the durable guard.
 
 The REST start route reserves `schedule:` and `replay:` prefixes. Interval schedules use schedule ID + occurrence time; replay uses a hash of original run + caller key. A new intended execution uses a new key. Do not silently generate a fresh key when retrying an ambiguous network failure.
 

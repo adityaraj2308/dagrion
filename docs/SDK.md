@@ -86,7 +86,7 @@ Advertised Kafka listeners must be reachable from workers. Default Compose Kafka
 
 Leases are maintained while outputs wait for PostgreSQL receipts. Pending results consume worker capacity, providing backpressure when result processing stalls. Result buffering is in memory; a process crash re-executes through lease recovery. Do not store secrets in outputs/errors. Kafka and worker secret access grant trusted execution privileges.
 
-Limits: no circuit breaker, provider retry wrapper, token refresh service, per-handler sandbox, persistent local result journal, or automatic end-to-end handler tracing. APIs are versioned as Pass 2 and intended to be evolved with compatibility tests.
+Limits: no circuit breaker, provider retry wrapper, token refresh service, per-handler sandbox, persistent local result journal, or automatic end-to-end handler tracing. The worker wire protocol is v2; package/project release numbering is separate. Compatibility changes require protocol tests.
 
 ### Pre-CI robustness notes
 
