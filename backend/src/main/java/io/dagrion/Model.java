@@ -83,9 +83,14 @@ public final class Model {
 
   public record Named(@NotBlank @Size(max = 120) String name) {}
 
+  public record Registration(
+      @NotBlank @Size(max = 120) String fullName,
+      @NotBlank @Email @Size(max = 254) String email,
+      @NotNull @Size(min = 10, max = 72) String password) { public Registration { email = AccountEmail.normalize(email); } }
+
   public record Credentials(
       @NotBlank @Email @Size(max = 254) String email,
-      @NotNull @Size(min = 12, max = 72) String password) {}
+      @NotNull @Size(min = 10, max = 72) String password) { public Credentials { email = AccountEmail.normalize(email); } }
 
   public record WorkerRegistration(
       @Pattern(regexp = "[A-Za-z0-9_-]{1,120}") @NotBlank String workerId,

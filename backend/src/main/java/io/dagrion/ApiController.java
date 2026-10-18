@@ -1,6 +1,7 @@
 package io.dagrion;
 
 import jakarta.validation.Valid;
+import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,22 +15,24 @@ public class ApiController {
   final WorkflowService workflows;
   final Engine engine;
   final Json json;
+  final SubmissionLimits limits;
 
-  public ApiController(JdbcTemplate db, Access access, WorkflowService w, Engine e, Json j) {
+  public ApiController(JdbcTemplate db, Access access, WorkflowService w, Engine e, Json j, SubmissionLimits limits) {
     this.db = db;
     this.access = access;
     workflows = w;
     engine = e;
     json = j;
+    this.limits=limits;
   }
 
   @GetMapping("/projects")
-  public Object projects() {
+  public Object projects(@RequestParam(defaultValue="false") boolean includeArchived) {
     var id = access.identity();
     if (id.projectId() != null)
       return db.queryForList("select * from project where id=?", id.projectId());
     return db.queryForList(
-        "select * from project where owner_id=? order by created_at", access.user());
+        "select * from project where owner_id=? and (? or archived_at is null) order by created_at", access.user(), includeArchived);
   }
 
   @PostMapping("/projects")
@@ -43,12 +46,14 @@ public class ApiController {
   public Object keys(@PathVariable UUID p) {
     access.owner(p);
     return db.queryForList(
-        "select id,name,created_at,revoked_at from api_key where project_id=?", p);
+        "select id,name,created_at,revoked_at,last_used_at from api_key where project_id=?", p);
   }
 
   @PostMapping("/projects/{p}/keys")
+  @Transactional
   public Object key(@PathVariable UUID p, @Valid @RequestBody Model.Named n) {
     access.owner(p);
+    access.activeProject(p);
     byte[] bytes = new byte[32];
     new SecureRandom().nextBytes(bytes);
     String key = "dgr_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -63,8 +68,10 @@ public class ApiController {
   }
 
   @DeleteMapping("/projects/{p}/keys/{id}")
+  @Transactional
   public void revoke(@PathVariable UUID p, @PathVariable UUID id) {
     access.owner(p);
+    access.activeProject(p);
     db.update("update api_key set revoked_at=now() where id=? and project_id=?", id, p);
   }
 
@@ -76,24 +83,32 @@ public class ApiController {
   }
 
   @PostMapping("/projects/{p}/definitions")
+  @Transactional
   public Object definition(@PathVariable UUID p, @Valid @RequestBody Model.Named n) {
-    access.project(p);
+    access.activeProject(p);
     UUID id = UUID.randomUUID();
     db.update("insert into workflow_definition(id,project_id,name) values(?,?,?)", id, p, n.name());
     return Map.of("id", id);
   }
 
+  @PostMapping("/definitions/{id}/validate")
+  public Object validate(@PathVariable UUID id,@Valid @RequestBody Model.VersionRequest request) {
+    access.definition(id); limits.version(request); Dag.validate(request.tasks()); return Map.of("valid",true);
+  }
+
   @PostMapping("/definitions/{id}/versions")
+  @Transactional
   public Object version(@PathVariable UUID id, @Valid @RequestBody Model.VersionRequest request) {
-    access.definition(id);
+    access.activeDefinition(id);
+    limits.version(request);
     return Map.of("id", workflows.version(id, request));
   }
 
   @GetMapping("/definitions/{id}/versions")
-  public Object versions(@PathVariable UUID id) {
+  public Object versions(@PathVariable UUID id, @RequestParam(defaultValue="false") boolean includeArchived) {
     access.definition(id);
     return db.queryForList(
-        "select * from workflow_version where definition_id=? order by version desc", id);
+        "select v.*,v.version=(select max(version) from workflow_version where definition_id=?) as latest, not exists(select 1 from workflow_run r where r.version_id=v.id) and not exists(select 1 from workflow_schedule s where s.version_id=v.id) as can_delete from workflow_version v where definition_id=? and (? or archived_at is null) order by version desc", id, id, includeArchived);
   }
 
   @GetMapping("/versions/{id}")
@@ -108,13 +123,15 @@ public class ApiController {
   }
 
   @PostMapping("/projects/{p}/runs")
+  @Transactional
   public Object start(
       @PathVariable UUID p,
       @RequestHeader("Idempotency-Key") String key,
       @Valid @RequestBody Model.StartRequest r) {
-    access.project(p);
+    access.activeProject(p);
     if (key.startsWith("replay:") || key.startsWith("schedule:"))
       throw new IllegalArgumentException("Reserved idempotency namespace");
+    limits.start(r);
     return Map.of("id", workflows.start(p, key, r));
   }
 
@@ -157,8 +174,9 @@ public class ApiController {
   }
 
   @PostMapping("/runs/{id}/cancel")
+  @Transactional
   public void cancel(@PathVariable UUID id) {
-    access.run(id);
+    access.activeRun(id);
     engine.cancel(id);
   }
 
@@ -173,16 +191,17 @@ public class ApiController {
 
   @GetMapping("/workers")
   public Object workers() {
-    access.user();
-    var rows = db.queryForList("select * from worker order by id");
+    UUID user=access.user();
+    var rows = db.queryForList("select w.id,w.status,w.supported_types,w.registered_at,w.last_heartbeat from worker w where exists(select 1 from task_attempt a join task_run t on t.id=a.task_run_id join workflow_run r on r.id=t.run_id join project p on p.id=r.project_id where a.worker_id=w.id and p.owner_id=?) order by w.id",user);
     for (var r : rows)
       r.put("supported_types", json.read(r.get("supported_types").toString(), List.class));
     return rows;
   }
 
   @PostMapping("/runs/{id}/retry")
+  @Transactional
   public Object replay(@PathVariable UUID id, @RequestHeader("Idempotency-Key") String key) {
-    access.run(id);
+    access.activeRun(id);
     return Map.of("id", workflows.replay(id, key));
   }
 
@@ -196,8 +215,9 @@ public class ApiController {
   }
 
   @PostMapping("/projects/{p}/schedules")
+  @Transactional
   public Object schedule(@PathVariable UUID p, @Valid @RequestBody Model.ScheduleRequest request) {
-    access.project(p);
+    access.activeProject(p);
     if (db.queryForObject(
             "SELECT count(*) FROM workflow_version v JOIN workflow_definition d ON"
                 + " d.id=v.definition_id WHERE v.id=? AND d.project_id=?",
@@ -208,6 +228,7 @@ public class ApiController {
       throw new org.springframework.web.server.ResponseStatusException(
           org.springframework.http.HttpStatus.NOT_FOUND);
     }
+    limits.input(request.input());
     String input = json.write(request.input());
     if (input.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536)
       throw new IllegalArgumentException("Input too large");
@@ -226,8 +247,9 @@ public class ApiController {
   }
 
   @DeleteMapping("/projects/{p}/schedules/{id}")
+  @Transactional
   public void disableSchedule(@PathVariable UUID p, @PathVariable UUID id) {
-    access.project(p);
+    access.activeProject(p);
     db.update("UPDATE workflow_schedule SET enabled=false WHERE id=? AND project_id=?", id, p);
   }
 }

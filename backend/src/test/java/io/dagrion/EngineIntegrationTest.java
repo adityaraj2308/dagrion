@@ -46,7 +46,7 @@ class EngineIntegrationTest {
   UUID project, definition, version;
 
   TaskDefinition task(String key, String... deps) {
-    return new TaskDefinition(key, "Demo", List.of(deps), new RetryPolicy(3, 100, 2, 1000), 60);
+    return new TaskDefinition(key, "TestTask", List.of(deps), new RetryPolicy(3, 100, 2, 1000), 60);
   }
 
   @Autowired SchedulingService scheduling;
@@ -95,8 +95,8 @@ class EngineIntegrationTest {
         .setAuthentication(
             new UsernamePasswordAuthenticationToken(
                 new Security.Identity(null, null, true), null, List.of()));
-    workers.register(new WorkerRegistration("worker-1", List.of("Demo")));
-    workers.register(new WorkerRegistration("worker-2", List.of("Demo")));
+    workers.register(new WorkerRegistration("worker-1", List.of("TestTask")));
+    workers.register(new WorkerRegistration("worker-2", List.of("TestTask")));
   }
 
   @AfterEach
@@ -442,8 +442,8 @@ class EngineIntegrationTest {
             definition,
             new VersionRequest(
                 List.of(
-                    new TaskDefinition("low", "Demo", List.of(), retry, 60, -5, 0),
-                    new TaskDefinition("high", "Demo", List.of(), retry, 60, 10, 0))));
+                    new TaskDefinition("low", "TestTask", List.of(), retry, 60, -5, 0),
+                    new TaskDefinition("high", "TestTask", List.of(), retry, 60, 10, 0))));
     UUID run = workflows.start(project, "priority", new StartRequest(v, Map.of(), null, 300, 1));
     engine.tick(run);
     assertEquals("DISPATCHED", state(run, "high"));
@@ -462,7 +462,7 @@ class EngineIntegrationTest {
                 List.of(
                     new TaskDefinition(
                         "slow",
-                        "Demo",
+                        "TestTask",
                         List.of(),
                         new RetryPolicy(3, 100, 2, 1000),
                         60,
@@ -494,7 +494,7 @@ class EngineIntegrationTest {
   void workerIdCannotBeStolenWhileLive() {
     assertThrows(
         org.springframework.web.server.ResponseStatusException.class,
-        () -> workers.register(new WorkerRegistration("worker-1", List.of("Demo"))));
+        () -> workers.register(new WorkerRegistration("worker-1", List.of("TestTask"))));
   }
 
   @Test
@@ -505,7 +505,7 @@ class EngineIntegrationTest {
     UUID old = session("worker-1");
     claim(a, "worker-1");
     db.update("update worker set status='OFFLINE' where id='worker-1'");
-    workers.register(new WorkerRegistration("worker-1", List.of("Demo")));
+    workers.register(new WorkerRegistration("worker-1", List.of("TestTask")));
     assertFalse(engine.renew(a, "worker-1", old));
     assertFalse(engine.result(new Result(a, "worker-1", true, Map.of(), null, old, true)));
   }

@@ -15,15 +15,18 @@ public class WorkflowService {
   private final JdbcTemplate db;
   private final Json json;
   private final WorkQueue queue;
+  private final SubmissionLimits limits;
 
-  public WorkflowService(JdbcTemplate db, Json json, WorkQueue queue) {
+  public WorkflowService(JdbcTemplate db, Json json, WorkQueue queue, SubmissionLimits limits) {
     this.db = db;
     this.json = json;
     this.queue = queue;
+    this.limits = limits;
   }
 
   @Transactional
   public UUID version(UUID definition, VersionRequest request) {
+    limits.version(request);
     Dag.validate(request.tasks());
 
     db.queryForObject(
@@ -33,7 +36,7 @@ public class WorkflowService {
 
     int number =
         db.queryForObject(
-            "SELECT coalesce(max(version),0)+1 FROM workflow_version WHERE definition_id=?",
+            "UPDATE workflow_definition SET last_version=greatest(last_version, (SELECT coalesce(max(version),0) FROM workflow_version WHERE definition_id=workflow_definition.id))+1 WHERE id=? RETURNING last_version",
             Integer.class,
             definition);
 
@@ -91,6 +94,7 @@ public class WorkflowService {
 
   @Transactional
   public UUID start(UUID project, String key, StartRequest request) {
+    limits.start(request);
     if (key == null || !key.matches("[\\x21-\\x7E]{1,200}")) {
       throw new IllegalArgumentException(
           "Idempotency-Key must be 1-200 visible ASCII characters");

@@ -9,12 +9,20 @@ import org.springframework.context.annotation.*;
 @Configuration
 public class OpenApi {
   @Bean
+  org.springdoc.core.models.GroupedOpenApi integrationApi() {
+    return org.springdoc.core.models.GroupedOpenApi.builder().group("integration").pathsToMatch("/api/**").pathsToExclude("/api/internal/**","/api/auth/oauth2/**").build();
+  }
+  @Bean
+  org.springdoc.core.models.GroupedOpenApi workerApi() {
+    return org.springdoc.core.models.GroupedOpenApi.builder().group("internal-workers").pathsToMatch("/api/internal/**").build();
+  }
+  @Bean
   OpenAPI documentation() {
     return new OpenAPI()
         .info(
             new Info()
                 .title("Dagrion API")
-                .version("1.0.0-pass1")
+                .version("1.0.0")
                 .description(
                     "Durable DAG execution. At-least-once delivery; external effects require"
                         + " idempotency. Worker routes require the WorkerSecret scheme; project"

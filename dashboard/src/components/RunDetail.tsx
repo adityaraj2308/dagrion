@@ -1,3 +1,4 @@
+import {Button, Copy, JsonBlock} from './Feedback';
 import {useId} from 'react';
 import {Badge, Empty, Table} from './Common';
 import {dateTime, duration, type Row} from '../format';
@@ -42,20 +43,20 @@ function Graph({run, select, selected}: {run: Row; select: (task: Row) => void; 
   </div>;
 }
 
-export function RunDetail({run, selected, attempts, select, cancel, replay}: {
-  run: Row; selected: Row | null; attempts: Row[]; select: (task: Row) => void; cancel: () => void; replay: () => void;
+export function RunDetail({run, selected, attempts, select, cancel, replay, archived=false}: {
+  archived?: boolean; run: Row; selected: Row | null; attempts: Row[]; select: (task: Row) => unknown; cancel: () => unknown; replay: () => unknown;
 }) {
   const tasks: Row[] = run.tasks || [];
   const completed = tasks.filter(task => task.status === 'SUCCEEDED').length;
   return <>
     <section>
-      <div className="section-heading"><div><small className="eyebrow">WORKFLOW EXECUTION</small><h2 className="run-id mono">{run.id}</h2></div><Badge state={run.status}/></div>
-      <div className="facts"><span>Tasks succeeded<b>{completed} / {tasks.length}</b></span><span>Concurrency limit<b>{run.max_concurrency}</b></span><span>Scheduled<b>{dateTime(run.scheduled_at)}</b></span><span>Deadline<b>{dateTime(run.deadline)}</b></span></div>
+      <div className="section-heading"><div><small className="eyebrow">WORKFLOW EXECUTION</small><h2 className="run-id mono" title={run.id}>{run.id.slice(0,12)}<Copy value={run.id} label="Copy run ID"/></h2></div><Badge state={run.status}/></div>
+      <div className="facts"><span>Version<b className="mono" title={run.version_id}>{run.version_id?.slice(0,12)}</b></span><span>Created<b>{dateTime(run.created_at)}</b></span><span>Finished<b>{dateTime(run.finished_at)}</b></span><span>Duration<b>{duration(run.created_at,run.finished_at)}</b></span><span>Tasks succeeded<b>{completed} / {tasks.length}</b></span><span>Concurrency limit<b>{run.max_concurrency}</b></span><span>Scheduled<b>{dateTime(run.scheduled_at)}</b></span><span>Deadline<b>{dateTime(run.deadline)}</b></span></div>
       <progress max={Math.max(1, tasks.length)} value={completed} aria-label={`${completed} of ${tasks.length} tasks succeeded`}/>
-      <div className="actions">{run.status === 'RUNNING' && <button className="danger" onClick={cancel}>Cancel workflow</button>}{['FAILED', 'CANCELLED'].includes(run.status) && <><button className="secondary" onClick={replay}>Replay entire workflow</button><small>New run and effect keys. Successful external effects may execute again.</small></>}</div>
-      <h3 className="subheading">Dependency graph</h3><p>Arrows require successful parent tasks. Select a node or a task row to inspect execution history.</p>
+      <div className="actions">{run.status === 'RUNNING' && <Button className="danger" disabled={archived} onClick={cancel}>Cancel workflow</Button>}{['FAILED', 'CANCELLED'].includes(run.status) && <><Button className="secondary" disabled={archived} onClick={replay}>Replay entire workflow</Button><small>New run and effect keys. Successful external effects may execute again.</small></>}</div>
+      <details><summary>Workflow input</summary><JsonBlock value={run.input} label="Workflow input"/></details><h3 className="subheading">Dependency graph</h3><p>Arrows require successful parent tasks. Select a node or a task row to inspect execution history.</p>
       <Graph run={run} selected={selected?.id} select={select}/>
-      <Table label="Workflow tasks"><thead><tr><th>Task</th><th>State</th><th>Executions</th><th>Retries</th><th><span className="sr-only">Inspect</span></th></tr></thead><tbody>{tasks.map(task => <tr key={task.id} className={selected?.id === task.id ? 'selected-row' : ''}><td>{task.task_key}</td><td><Badge state={task.status}/></td><td>{task.execution_count}</td><td>{Math.max(0, (task.execution_count || 0) - 1)}</td><td><button className="link" aria-label={`Inspect ${task.task_key}`} onClick={() => select(task)}>Attempts →</button></td></tr>)}</tbody></Table>
+      <Table label="Workflow tasks"><thead><tr><th>Task</th><th>State</th><th>Executions</th><th>Retries</th><th><span className="sr-only">Inspect</span></th></tr></thead><tbody>{tasks.map(task => <tr key={task.id} className={selected?.id === task.id ? 'selected-row' : ''}><td>{task.task_key}</td><td><Badge state={task.status}/></td><td>{task.execution_count}</td><td>{Math.max(0, (task.execution_count || 0) - 1)}</td><td><Button className="link" aria-label={`Inspect ${task.task_key}`} onClick={() => select(task)}>Attempts →</Button></td></tr>)}</tbody></Table>
     </section>
     {selected ? <section aria-labelledby="task-heading">
       <div className="section-heading"><div><small className="eyebrow">TASK HISTORY</small><h2 id="task-heading">{selected.task_key}</h2></div><Badge state={selected.status}/></div>
@@ -65,9 +66,9 @@ export function RunDetail({run, selected, attempts, select, cancel, replay}: {
         <p className="mono">{attempt.worker_id || 'Waiting for a worker'} · {attempt.id}</p>
         <dl className="timeline-dates"><div><dt>Dispatched</dt><dd>{dateTime(attempt.dispatched_at)}</dd></div><div><dt>Claim accepted</dt><dd>{dateTime(attempt.started_at)}</dd></div><div><dt>Terminal event</dt><dd>{dateTime(attempt.finished_at)}</dd></div><div><dt>Result accepted</dt><dd>{dateTime(attempt.result_received_at)}</dd></div></dl>
         <p>Claim-to-terminal: <span className="mono">{duration(attempt.started_at, attempt.finished_at)}</span><small className="block">Session: {attempt.session_id || 'Unclaimed'}. This interval includes result transport and processing.</small></p>
-        {attempt.failure_kind && <p className="error">{attempt.failure_kind}{attempt.error ? `: ${attempt.error}` : ''}</p>}
+        <details><summary>Attempt output</summary><JsonBlock value={attempt.output} label="Attempt output"/></details>{attempt.failure_kind && <p className="error">{attempt.failure_kind}{attempt.error ? `: ${attempt.error}` : ''}</p>}
       </li>)}</ol> : <Empty title="No dispatch attempts">This task is waiting for dependencies, its due time, or workflow capacity.</Empty>}
-      <div className="payload-grid"><details><summary>Workflow input</summary><pre>{JSON.stringify(run.input, null, 2)}</pre></details><details><summary>Dependency outputs</summary><pre>{JSON.stringify(Object.fromEntries((run.dependencies || []).filter((d: Row) => d.task_key === selected.task_key).map((d: Row) => [d.depends_on, tasks.find(t => t.task_key === d.depends_on)?.output])), null, 2)}</pre></details><details><summary>Task output</summary><pre>{selected.output == null ? 'No output yet' : JSON.stringify(selected.output, null, 2)}</pre></details></div>
+      <div className="payload-grid"><details><summary>Dependency outputs</summary><JsonBlock label="Dependency outputs" value={Object.fromEntries((run.dependencies || []).filter((d: Row) => d.task_key === selected.task_key).map((d: Row) => [d.depends_on, tasks.find(t => t.task_key === d.depends_on)?.output]))}/></details><details><summary>Task output</summary><JsonBlock value={selected.output} label="Task output"/></details></div>
     </section> : <section><Empty title="Inspect a task">Choose any task to see attempts, worker ownership, timestamps and outputs.</Empty></section>}
   </>;
 }

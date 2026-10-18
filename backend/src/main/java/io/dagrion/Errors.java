@@ -14,12 +14,25 @@ public class Errors {
   private static final Logger log = LoggerFactory.getLogger(Errors.class);
 
   @ExceptionHandler({
-    IllegalArgumentException.class,
-    MethodArgumentNotValidException.class,
+    org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
+    org.springframework.web.bind.MissingRequestHeaderException.class,
     HttpMessageNotReadableException.class
   })
   ResponseEntity<?> bad(Exception e) {
     return ResponseEntity.badRequest().body(Map.of("error", "Invalid request"));
+  }
+
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  ResponseEntity<?> validation(MethodArgumentNotValidException e) {
+    String message=e.getBindingResult().getFieldErrors().stream()
+        .map(error -> error.getField()+": "+error.getDefaultMessage())
+        .limit(10).collect(java.util.stream.Collectors.joining("; "));
+    return ResponseEntity.badRequest().body(Map.of("error",message));
+  }
+
+  @ExceptionHandler(IllegalArgumentException.class)
+  ResponseEntity<?> invalid(IllegalArgumentException e) {
+    return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()==null ? "Invalid request" : e.getMessage()));
   }
 
   @ExceptionHandler(EmptyResultDataAccessException.class)
@@ -41,7 +54,7 @@ public class Errors {
 
   @ExceptionHandler(Exception.class)
   ResponseEntity<?> unknown(Exception e) {
-    log.error("Unhandled API failure", e);
+    log.error("Unhandled API failure: {}", e.getClass().getSimpleName());
     return ResponseEntity.status(500).body(Map.of("error", "Internal error"));
   }
 }

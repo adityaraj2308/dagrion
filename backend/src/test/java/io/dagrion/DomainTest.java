@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class DomainTest {
   private TaskDefinition t(String key, String... deps) {
-    return new TaskDefinition(key, "Demo", List.of(deps), new RetryPolicy(4, 1000, 2, 5000), 60);
+    return new TaskDefinition(key, "TestTask", List.of(deps), new RetryPolicy(4, 1000, 2, 5000), 60);
   }
 
   @Test

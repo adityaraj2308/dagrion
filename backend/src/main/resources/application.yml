@@ -28,6 +28,20 @@ spring:
     serialization:
       write-dates-as-timestamps: false
 server:
+  # Only Tomcat rewrites peer/scheme. Never enable a second ForwardedHeaderFilter.
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${TRUSTED_PROXY_REGEX:(?!)}
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+  servlet:
+    session:
+      timeout: 10m
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SERVER_SERVLET_SESSION_COOKIE_SECURE:false}
   shutdown: graceful
   error:
     include-message: never

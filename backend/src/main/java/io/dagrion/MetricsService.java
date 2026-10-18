@@ -23,6 +23,7 @@ public class MetricsService {
             "workflows_started",
             "workflows_succeeded",
             "workflows_failed",
+            "workflows_cancelled",
             "tasks_dispatched",
             "tasks_completed",
             "tasks_failed",
@@ -68,10 +69,10 @@ public class MetricsService {
     var runs =
         db.queryForMap(
             "SELECT count(*) AS started,count(*) FILTER(WHERE status='SUCCEEDED') AS"
-                + " succeeded,count(*) FILTER(WHERE status='FAILED') AS failed FROM workflow_run"
+                + " succeeded,count(*) FILTER(WHERE status='FAILED') AS failed,count(*) FILTER(WHERE status='CANCELLED') AS cancelled FROM workflow_run"
                 + filter,
             args);
-    for (String name : List.of("started", "succeeded", "failed"))
+    for (String name : List.of("started", "succeeded", "failed", "cancelled"))
       values.put("workflows_" + name, ((Number) runs.get(name)).doubleValue());
     String join =
         " FROM task_run t JOIN workflow_run r ON r.id=t.run_id"

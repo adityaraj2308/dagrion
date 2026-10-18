@@ -16,8 +16,10 @@ public class Access {
   }
 
   public Security.Identity identity() {
-    return (Security.Identity)
-        SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    var auth=SecurityContextHolder.getContext().getAuthentication();
+    if(auth==null || !(auth.getPrincipal() instanceof Security.Identity id))
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+    return id;
   }
 
   public UUID user() {
@@ -40,6 +42,21 @@ public class Access {
                 project,
                 id.userId())
             != 1) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+  }
+
+  /** Call within the mutation transaction; the shared lock serializes against archive/restore. */
+  public void activeProject(UUID project) {
+    project(project);
+    if (db.queryForObject("select archived_at is not null from project where id=? for share",Boolean.class,project))
+      throw new ResponseStatusException(HttpStatus.CONFLICT,"Archived projects are read-only. Restore the project before creating new resources.");
+  }
+
+  public void activeDefinition(UUID id) {
+    activeProject(db.queryForObject("select project_id from workflow_definition where id=?",UUID.class,id));
+  }
+
+  public void activeRun(UUID id) {
+    activeProject(db.queryForObject("select project_id from workflow_run where id=?",UUID.class,id));
   }
 
   public void definition(UUID id) {
