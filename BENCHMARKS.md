@@ -2,10 +2,8 @@
 
 ## Current verified measurements
 
-These results were measured locally and supplied by the project owner on 2026-10-10 for
-this release pass. They were not rerun here. The attached source archive identifies commit
-`59ab93af3740eea5f2c1f6771097bafa14b799a7`; raw benchmark JSON/logs and an exact measurement
-commit/hardware manifest were not attached. The tables transcribe supplied evidence, not
+These results were measured locally and supplied by the project owner before this account/product pass. They were not rerun here. Raw benchmark JSON/logs and an exact measurement commit/hardware manifest were not attached
+for this product pass. The tables transcribe supplied evidence, not
 reconstructed harness output. Exact CPU/RAM, OS, Docker/VM resource limits and cache/history
 state are unspecified; do not generalize these rates to a different environment.
 
@@ -76,7 +74,8 @@ volumes, so its sequential cells are not clean-state comparisons.
 
 ```sh
 python3 scripts/init-env.py
-docker compose -f compose.yml -f infra/compose.load.yml up --build -d
+export COMPOSE_FILE=compose.yml:compose.verification.yml:compose.local-mail.yml:infra/compose.load.yml
+docker compose up --build -d
 python3 scripts/verify_stack_ready.py
 python3 scripts/load-test.py --workflows 100 --tasks 10 --workers 1 \
   --timeout 600 --stall-timeout 300 --output benchmark-results/smoke.json
@@ -170,3 +169,7 @@ See `PERFORMANCE_NOTES.md` for the source-level audit and remaining limits. The 
 compares worker counts, not a controlled before/after code-version experiment. Compare code
 versions on identical runners before claiming a code-change speedup. Use
 V3 event defaults on the baseline if comparing latency: pre-fix samples are not valid.
+
+For the mandatory-verification candidate, automated stack fixtures require the explicit local
+mail transport. Include `-f compose.local-mail.yml` alongside `compose.verification.yml`; see
+[local development](LOCAL_DEVELOPMENT.md). Existing measured results are unchanged.

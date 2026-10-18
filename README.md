@@ -1,192 +1,217 @@
 # Dagrion
 
-**Durable workflow orchestration with PostgreSQL, Kafka, and fenced workers.**
+**Durable workflow orchestration with PostgreSQL authority, Kafka transport, and Java/Python workers.**
 
-Dagrion executes dependency-aware task graphs and recovers work when processes fail.
-PostgreSQL owns workflow state and scheduling decisions; Kafka transports dispatches and
-results; Java and Python workers execute application handlers. A React console exposes
-runs, dependencies, attempt history, worker registrations, failures, and metrics.
+Dagrion executes dependency graphs across workers while keeping scheduling, ownership, retries,
+and recovery in a transactional record. It is an advanced distributed-systems engineering
+project: a useful control plane with explicit failure semantics, not a claim of enterprise
+production readiness.
 
-The engineering problem is the failure window between *doing work* and *recording its
-outcome*. Dagrion makes those windows explicit through durable state, transactional
-outbox delivery, leases, process sessions, idempotent transitions, and database receipts.
-It provides **at-least-once execution**, not exactly-once external effects.
+A fresh installation contains no users, projects, definitions or runs. Register your own account,
+create a project, publish an immutable version, select task types supported by the operator-managed fleet and submit input.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-  C["Clients and React console"] --> A["Spring Boot API"]
-  A --> P[("PostgreSQL: runs, attempts, due queue, outbox")]
-  S["Scheduler replicas"] --> P
-  P --> O["Outbox publisher"]
-  O --> K["Kafka task topics"]
-  K --> W["Java / Python workers"]
-  W -->|"claim, renew, receipt"| A
-  W --> R["Kafka results"]
-  R --> B["Result consumer"]
-  B --> P
+  UI["React dashboard"] --> API["Spring Boot API"]
+  Clients["Application clients"] --> API
+  API --> DB["PostgreSQL: state and outbox"]
+  Scheduler["Due-work scheduler"] <--> DB
+  DB --> Publisher["Outbox publisher"]
+  Publisher --> Kafka["Kafka task topics"]
+  Kafka --> Workers["Java / Python workers"]
+  Workers -->|"claim, renew, receipt"| API
+  Workers --> Results["Kafka results"]
+  Results --> Consumer["Result consumer"]
+  Consumer --> DB
 ```
 
-Compose runs API/messaging and scheduling as separate processes using the same backend
-image. Scheduling is database-coordinated; additional replicas claim due workflows with
-`FOR UPDATE SKIP LOCKED`. Kafka messages are notifications of durable attempts, not the
-source of task ownership. [Architecture and transaction boundaries](ARCHITECTURE.md).
+Java 21 / Spring Boot 3.5, PostgreSQL 16, Kafka 3.9, React 19 / TypeScript, Flyway and Docker
+Compose. Prometheus, Grafana and OpenTelemetry configuration is included.
 
 ## Guarantees and execution lifecycle
 
-- **Atomic creation and dispatch:** workflow creation includes tasks, idempotency record
-  and initial due entry. Dispatch includes attempt, task state and outbox in one transaction.
-- **Durable scheduling:** dependencies, scheduled starts, task delay, priorities and per-run
-  concurrency determine eligibility. A due queue tracks the next useful wakeup.
-- **Fenced ownership:** a claim must match the current attempt and live worker session.
-  Leases, deadlines and terminal state checks reject stale completions.
-- **Recovery:** unclaimed dispatches are resent without spending execution budget. Claimed
-  failures/timeouts use bounded exponential backoff with jitter, then dead-letter the task.
-- **Duplicate tolerance:** stable submission keys deduplicate creation; guarded state changes
-  make duplicate dispatches/results safe for stored engine state.
-- **Receipt protocol:** workers retain pending results and capacity until the database
-  acknowledges a terminal attempt. A Kafka acknowledgement alone is insufficient.
+- A workflow submission atomically commits its run, tasks, idempotency record and due-queue entry.
+- Dependency success, due times, priority and concurrency bounds determine eligibility.
+- Dispatch atomically commits an attempt and transactional outbox record. Kafka acknowledgement
+  and the database sent marker cannot be one transaction; duplicates are expected.
+- Workers must claim the current attempt in PostgreSQL before execution. Sessions, leases and
+  attempt identity fence stale claims/results. Heartbeats describe worker liveness.
+- Accepted results commit task state and wakeups before the result record is acknowledged.
+- Retryable failures use bounded exponential backoff and downward jitter. Executions consume the
+  retry budget; unclaimed infrastructure redispatch does not. Exhaustion/non-retryable failures
+  dead-letter the task and fail the run.
+- Published versions are immutable. Archiving hides versions without breaking historical references.
+- Cancellation fences database progress; it cannot undo effects already performed externally.
 
 ```mermaid
 stateDiagram-v2
   [*] --> PENDING
-  PENDING --> READY: Dependencies satisfied
-  READY --> DISPATCHED: Due and capacity available
-  DISPATCHED --> RUNNING: Fenced claim
-  RUNNING --> SUCCEEDED: Accepted result
-  RUNNING --> FAILED: Handler failure
-  RUNNING --> TIMED_OUT: Lease or deadline
-  FAILED --> RETRY_WAIT: Retryable, budget remains
-  TIMED_OUT --> RETRY_WAIT: Budget remains
-  RETRY_WAIT --> READY: Backoff elapsed
-  FAILED --> DEAD_LETTERED: Non-retryable or exhausted
-  TIMED_OUT --> DEAD_LETTERED: Exhausted
+  PENDING --> READY: dependencies and due time satisfied
+  READY --> DISPATCHED: attempt plus outbox commit
+  DISPATCHED --> RUNNING: current session claims
+  RUNNING --> SUCCEEDED: result accepted
+  RUNNING --> RETRY_WAIT: retryable failure or timeout
+  RETRY_WAIT --> READY: backoff elapsed
+  RUNNING --> DEAD_LETTERED: exhausted or non-retryable
 ```
 
-The diagram shows the main execution path; cancellation can terminate nonterminal work.
-Dead letters fail the workflow and cancel unfinished siblings. Replay creates a new run,
-with new effect keys; it can repeat previously successful effects.
-[Delivery semantics](DELIVERY_SEMANTICS.md) · [Failure/recovery model](FAILURE_MODEL.md).
+This compact lifecycle omits intermediate FAILED/TIMED_OUT transitions and cancellation;
+[architecture](ARCHITECTURE.md) records the complete transition table.
 
-## Measured local benchmark
+**At-least-once execution is not exactly-once external effects.** Handlers must deduplicate by
+stable task-run effect key in the destination transaction/provider. Replay creates new effect
+keys. PostgreSQL is the consistency boundary; there is no transaction spanning the database,
+Kafka and arbitrary application side effects. See [delivery semantics](DELIVERY_SEMANTICS.md)
+and [failure model](FAILURE_MODEL.md).
 
-Each intermediate cell completed **1,000 workflows × 10 independent tasks = 10,000 tasks**.
-Results below were verified locally by the project owner and supplied for this release pass.
-They were not rerun in the documentation environment.
+## Local start
 
-| Workers | Tasks/s | Workflows/s | Elapsed (s, approx.) | Relative to 1 worker |
-|---:|---:|---:|---:|---:|
-| 1 | 10.302969 | 1.030297 | 970.594 | 1.00× |
-| 5 | 23.997044 | 2.399704 | 416.718 | 2.33× |
-| 20 | 58.937244 | 5.893724 | 169.672 | 5.72× |
-
-Every final cell completed with **zero workflow failures, submission errors, negative
-scheduling samples and invalid attempt timestamp ordering**. Scaling was positive and
-sublinear. This is local no-op task evidence, not a production capacity claim. Exact CPU,
-RAM, Docker resource limits and raw run artifacts were not included in the handoff.
-[Latency tables, metric definitions, limitations and reproduction](BENCHMARKS.md).
-
-## Quick start
-
-Prerequisites: Docker Engine/Desktop with **Compose v2**, Python **3.11+**, and network access
-for images/build dependencies. Run from the repository root; host Java/Node are unnecessary
-for the container build.
+Prerequisites: Docker Engine/Desktop with Compose v2, Python 3.11+, and available image/build
+registry access. Java 21, Gradle 8.14 and Node 22 are needed only for host builds.
 
 ```sh
 python scripts/init-env.py
-docker compose up --build -d
+docker compose -f compose.yml -f compose.local-mail.yml up --build -d
 python scripts/verify_stack_ready.py
-python scripts/demo.py
 ```
 
-Use `python3` if that is your Python 3 command. The initializer generates secrets and refuses
-to overwrite an existing `.env`. Open the [console](http://localhost:3000), create an account
-and project, then launch the example workflow. Alternatively, `demo.py` prints credentials
-for its isolated demo project; use those to inspect its execution.
-
-| Local endpoint | Purpose |
-|---|---|
-| [localhost:3000](http://localhost:3000) | Execution console |
-| [localhost:8080/actuator/health](http://localhost:8080/actuator/health) | API health |
-| [localhost:8080/swagger-ui/index.html](http://localhost:8080/swagger-ui/index.html) | API schema and interactive documentation |
+Open **http://localhost:3000**, register, and open the verification email at **http://localhost:8025**.
+The local SMTP catcher receives real verification messages; it is not included in production. The API is at **http://localhost:8080**;
+Swagger at **http://localhost:8080/swagger-ui/index.html**. No credentials or workflows are
+preloaded. Workers are operator-managed infrastructure; user accounts never receive the global worker secret. The supplied workers implement `Sha256Text` on user-provided text; replace/add
+handlers through either SDK. Kafka and PostgreSQL remain on the private Compose network.
 
 ```sh
-docker compose down       # stop; preserve database and Kafka volumes
-# docker compose down -v  # destructive: also erase stored state
+docker compose down       # preserves volumes
 ```
 
-[Development, environment variables, Python demos and troubleshooting](LOCAL_DEVELOPMENT.md).
+Never use `down -v` on data you intend to retain. See [local development](LOCAL_DEVELOPMENT.md)
+for optional profiles, migrations, verification stacks and troubleshooting.
 
-## SDKs
+## Accounts and configuration
 
-Handlers register arbitrary validated task types. They receive input, direct parent outputs,
-and a stable **task-run effect key**. Use that key with an external provider's idempotency
-API or an application transaction; engine fencing cannot roll back a payment or email.
+Password accounts must verify email before logging in or using any project resources.
+Signup issues no session. Use the local Mailpit override above for development; production
+requires a configured transactional email provider. Without email configuration the stack still
+starts, but password signup/reset are unavailable. There is no bypass or console-token fallback.
 
-Python application client (install `pip install ./sdk/python`):
+- Google: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
+- GitHub: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`.
+- Email: `EMAIL_PROVIDER=resend` or `brevo`, `EMAIL_API_KEY`, `EMAIL_FROM`; or `smtp` with the SMTP variables in `.env.example`.
+- `PUBLIC_APP_URL` is the browser origin, with no trailing slash. Provider callbacks are
+  `/api/auth/oauth2/callback/google` and `/api/auth/oauth2/callback/github` on that origin.
+
+Unconfigured provider buttons are disabled. Settings provide password changes, session
+revocation and account deletion. Reset/verification links are expiring, one-time hashed tokens;
+password reset revokes all sessions; password change retains the current session and revokes all others. Provider login requires verified email; linking to
+an existing email/password account requires that account to be verified first.
+
+[Authentication setup](docs/AUTHENTICATION.md) includes callback registration and linking policy.
+[Security](SECURITY.md) documents trust boundaries, limits, networking and remaining risks.
+
+## Integration
+
+Use a project API key (`X-API-Key`) for server applications. The secret is displayed once and
+stored only as a SHA-256 hash. Revocation is immediate for subsequent requests. Never embed it
+in browser application code. Start requests require a stable `Idempotency-Key` header; reuse
+that key and identical request after an ambiguous response.
 
 ```python
 import os
 from dagrion import Client
-
 client = Client('http://localhost:8080', api_key=os.environ['DAGRION_API_KEY'])
-run_id = client.submit(project_id, version_id, {'orderId': 'order-42'},
-                       idempotency_key='order-42-fulfillment')
-print(client.status(run_id))
+run = client.submit(project_id, version_id, input_payload,
+                    idempotency_key=submission_key)
+print(client.status(run))
 ```
 
-`project_id` and `version_id` identify resources you created. Java applications use
-`DagrionClient`; Java workers register `Worker.Handler`, and Python workers use
-`@worker.handler(...)`. [Complete SDK examples and network requirements](docs/SDK.md) ·
-[REST API](docs/API.md). Default Kafka is reachable inside Compose, not from the host.
+See [API reference](docs/API.md) for definition/version/start/status/cancel routes and
+[worker integration](docs/SDK.md) for registration, capabilities, payloads, heartbeat/lease
+maintenance, outputs, retry classification and idempotency. Swagger separates integration
+and internal-worker groups. A user/API key cannot use trusted worker endpoints.
 
-## Observability and validation
+## Measured local scaling
+
+Owner-supplied validated workload: **1,000 workflows × 10 tasks = 10,000 tasks per cell**.
+
+| Workers | Tasks/s | Relative to one worker | Workflows succeeded |
+|---:|---:|---:|---:|
+| 1 | 10.30 | 1.00× | 1,000 / 1,000 |
+| 5 | 24.00 | 2.33× | 1,000 / 1,000 |
+| 20 | 58.94 | 5.72× | 1,000 / 1,000 |
+
+Final cells had zero workflow failures, submission errors, negative scheduling samples and
+invalid timestamp ordering. The final 20-worker run used the completion-clock ordering fix.
+These are local measurements from before this account/product pass, not newly executed results
+or a throughput promise for this candidate. Scaling is positive and sublinear; coordination,
+DB/Kafka work, partition assignment and worker overhead remain constraints.
+
+[BENCHMARKS.md](BENCHMARKS.md) preserves exact latency distributions, timing definitions,
+instrumentation history, environment caveats and reproduction commands. No new performance
+number is claimed for this pass.
+
+## Observability and verification
+
+The dashboard shows project-scoped run/task history, attempts, retries, dead letters and latency
+aggregates. Operator Prometheus requires a separate metrics token. Optional Grafana and OTel
+profiles are documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ```sh
-python scripts/init-observability.py
-docker compose --profile observability up --build -d
-python scripts/verify_stack_ready.py --observability
-```
-
-Prometheus, Grafana, partial OpenTelemetry tracing and structured logs are configured.
-Metrics are retained-history database gauges; they are not per-process counters or a
-last-minute latency window. [Metrics, credentials and tracing limits](OBSERVABILITY.md).
-
-```sh
-./gradlew :backend:test :backend:integrationTest :sdk:java:test :backend:bootJar :workers:java:bootJar
+./gradlew :backend:test :backend:integrationTest :sdk:java:test
+./gradlew :backend:bootJar :workers:java:bootJar
+cd dashboard
+npm ci
+npm test
+npm run build
+cd ..
 PYTHONPATH=sdk/python/src python -m unittest discover -s sdk/python/tests -v
 PYTHONPATH=scripts python -m unittest discover -s scripts/tests -v
-npm ci --prefix dashboard
-npm test --prefix dashboard
-npm run build --prefix dashboard
-python scripts/failure-injection.py  # requires a healthy disposable stack
 ```
 
-Integration tests use real PostgreSQL through Testcontainers. CI also builds packages,
-starts Compose and exercises failures and pipeline demos. [Verification provenance and
-release gates](VERIFICATION.md) distinguishes owner-verified baseline checks from this pass.
+Integration tests use real PostgreSQL/Testcontainers. Distributed fault tests require the
+**explicit verification overlay**, whose fault handlers are excluded from the normal worker
+artifact. [VERIFICATION.md](VERIFICATION.md) and [FINAL_REPORT.md](FINAL_REPORT.md) distinguish
+executed checks from outstanding gates.
 
 ## Repository map
 
 | Path | Responsibility |
 |---|---|
-| `backend/` | API, durable state machine, scheduler, outbox, result consumer, migrations/tests |
-| `sdk/java/`, `sdk/python/` | Application clients and generic worker protocols |
-| `workers/` | Java order example and Python data/video examples |
-| `dashboard/` | React execution console; no seed/fabricated operational data |
-| `scripts/` | Setup, readiness, demos, failure injection, load and query-plan tools |
-| `infra/` | Kafka provisioning, benchmark override and observability configuration |
-| `.github/workflows/` | Correctness CI and manually triggered benchmark matrices |
+| `backend/` | APIs, account security, scheduling, leases, result acceptance, Flyway, tests |
+| `sdk/java`, `sdk/python` | Application clients and worker protocol implementations |
+| `workers/` | Real text-processing workers; separately packaged verification fixtures |
+| `dashboard/` | React execution console and account/project management |
+| `scripts/` | Setup/readiness, explicit test fixtures, failure injection, benchmark tools |
+| `infra/` | Health checks, topic provisioning, observability and load overlay |
+| `docs/` | Integration, authentication, resume material and verification provenance |
 
-## Deliberate limits
+## Trade-offs
 
-Single-broker Kafka and one PostgreSQL server in Compose are a development topology, not
-high availability. Workflow result/cancellation transitions serialize on a workflow lock;
-worker claim/commit and lease maintenance are sequential paths; six task partitions limit
-consumer assignment. Cancellation is cooperative, results buffer in worker memory, and
-history needs retention/rollups at larger scale. Authentication is suitable for a local
-portfolio demonstration, not a complete multi-tenant security platform.
+The shared worker fleet is trusted infrastructure, not tenant-sandboxed execution. Users own
+projects; arbitrary untrusted worker code must not receive fleet secrets or Kafka access.
+Compose is a single database/broker topology without HA claims. Per-workflow locks serialize
+fan-in and cancellation. Limits are bounded safeguards, not a distributed quota service.
+Expired account records need operational retention; sessions use one-hour JWTs with database
+revocation checks. Email/OAuth require provider setup and live acceptance testing.
 
-[Security and deployment boundaries](SECURITY.md) · [Interview guide](INTERVIEW_GUIDE.md) ·
-[Three evidence-backed resume bullets](docs/RESUME.md).
+[Interview guide](INTERVIEW_GUIDE.md) explains the choices and scaling paths;
+[resume bullets](docs/RESUME.md) use only supplied benchmark evidence.
+
+## Screenshots
+
+Capture the actual configured application after the runtime verification gates pass. Do not
+substitute static mockups for running-product screenshots. No full-stack screenshots are claimed
+by this pass.
+
+### Final console and deployment
+
+The console uses route-scoped resource views, stable polling, immutable version inspection and
+one-time API-key disclosure. Account Settings is independent of project selection. Signup stores
+full names; passwords require at least 10 characters and at most 72 UTF-8 bytes. Permanent deletion
+requires typing `DELETE`. No accounts or workflows are preloaded.
+
+See [deployment operations](docs/DEPLOYMENT.md), [API contracts](docs/API.md) and
+[final verification evidence](FINAL_REPORT.md). Local runtime evidence supplied by the maintainer
+is distinguished from checks executed for the final source; no CI badge or new benchmark is claimed.

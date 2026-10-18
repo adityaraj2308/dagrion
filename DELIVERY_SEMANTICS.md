@@ -18,7 +18,7 @@ Dagrion provides **at-least-once execution**, not exactly-once effects. Applicat
 | `dagrion.tasks.<registered-type>` | stable task-run UUID | one competing group per logical capability fleet |
 | `dagrion.results` | stable task-run UUID | `dagrion-results-v1` |
 
-Any validated task type is supported; e-commerce types are not special in the engine or SDK. Local demo topics are provisioned by `infra/topics.sh`. Provision custom topics explicitly in production; local Kafka auto-creation is a convenience. Local topics have six partitions and replication factor one. Twenty workers do not imply twenty-way consumer assignment for a single six-partition topic: local worker execution is concurrent, but some consumers will be idle. Benchmark this boundary and increase partitions deliberately when appropriate.
+Any validated task type is supported. `infra/topics.sh` provisions configured TASK_TYPES; the normal default is Sha256Text. Provision custom topics explicitly in production; local Kafka auto-creation is a convenience. Local topics have six partitions and replication factor one. Twenty workers do not imply twenty-way consumer assignment for a single six-partition topic: local worker execution is concurrent, but some consumers will be idle. Benchmark this boundary and increase partitions deliberately when appropriate.
 
 Ordering is per task partition key, not per workflow. Dependencies and current ownership are enforced by PostgreSQL, not assumptions about Kafka arrival order. Distinct worker groups can see the same dispatch, but the database still has one normal claim winner.
 
@@ -46,6 +46,6 @@ The REST start route reserves `schedule:` and `replay:` prefixes. Interval sched
 
 ## External effects
 
-Use the stable task-run key in a provider idempotency API, or a unique effect row in the **same transaction** as your application's database change. The Python index/publication examples demonstrate transactional SQLite uniqueness. A key inserted before an unrelated remote side effect is not enough: a crash between them can skip or duplicate the effect. If a provider cannot deduplicate, use reconciliation/compensation and expose uncertainty to your application.
+Use the stable task-run key in a provider idempotency API, or a unique effect row in the **same transaction** as your application's database change. A key inserted before an unrelated remote side effect is not enough: a crash between them can skip or duplicate the effect. If a provider cannot deduplicate, use reconciliation/compensation and expose uncertainty to your application.
 
 Fencing is enforced on Dagrion's state. It cannot prevent a paused old process from charging a card unless the payment system also validates an idempotency/fencing token. Producer idempotence and Kafka transactions alone cannot atomically include arbitrary external systems.

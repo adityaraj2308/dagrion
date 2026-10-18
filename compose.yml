@@ -7,6 +7,28 @@ x-backend-env: &backend-env
   WORKER_SECRET: ${WORKER_SECRET:?Run python3 scripts/init-env.py}
   KAFKA_BOOTSTRAP: kafka:9092
   METRICS_TOKEN: ${METRICS_TOKEN:-}
+  SERVER_SERVLET_SESSION_COOKIE_SECURE: ${SERVER_SERVLET_SESSION_COOKIE_SECURE:-false}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+  EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+  GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+  AUTH_RATE_PER_MINUTE: ${AUTH_RATE_PER_MINUTE:-20}
+  API_RATE_PER_MINUTE: ${API_RATE_PER_MINUTE:-1200}
+  MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-131072}
+  MAX_DAG_BYTES: ${MAX_DAG_BYTES:-120000}
+  MAX_DAG_TASKS: ${MAX_DAG_TASKS:-200}
+  MAX_INPUT_BYTES: ${MAX_INPUT_BYTES:-65536}
+  MAX_RUN_CONCURRENCY: ${MAX_RUN_CONCURRENCY:-1000}
+  MAX_RUN_TIMEOUT_SECONDS: ${MAX_RUN_TIMEOUT_SECONDS:-604800}
 services:
   postgres:
     image: postgres:16.10-alpine
@@ -48,12 +70,20 @@ services:
     depends_on:
       kafka: {condition: service_healthy}
     entrypoint: [/bin/bash, /init/topics.sh]
+    environment:
+      TASK_TYPES: ${TASK_TYPES:-Sha256Text}
     volumes: [./infra/topics.sh:/init/topics.sh:ro]
   backend:
     build: {context: ., target: backend}
     environment:
       <<: *backend-env
       SCHEDULER_ENABLED: 'false'
+      # Trust exactly the frontend on the dedicated proxy network, not Docker/private ranges.
+      TRUSTED_PROXY_REGEX: '172\.30\.98\.2'
+    networks:
+      default: {}
+      proxy:
+        ipv4_address: 172.30.98.3
     ports: ['127.0.0.1:8080:8080']
     depends_on:
       postgres: {condition: service_healthy}
@@ -98,6 +128,9 @@ services:
     stop_grace_period: 35s
   frontend:
     build: dashboard
+    networks:
+      proxy:
+        ipv4_address: 172.30.98.2
     ports: ['127.0.0.1:3000:80']
     depends_on:
       backend: {condition: service_healthy}
@@ -165,3 +198,11 @@ volumes:
   postgres-data:
   kafka-data:
   python-data:
+
+# This subnet must not overlap host/VPN networks. If changed, update both static IPs
+# and the backend TRUSTED_PROXY_REGEX together.
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.98.0/29

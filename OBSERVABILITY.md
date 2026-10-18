@@ -58,3 +58,12 @@ Claim-to-terminal attempt latency includes handler work, result transport and DB
 Initial scheduler backlog is not included in eligible-to-dispatch and is separately reported
 by the benchmark harness. Grafana's provisioned panels should tolerate gaps/NaN for no samples;
 this changed presentation still needs live dashboard verification on the candidate.
+
+## Account/product observations
+
+The project metrics API now includes `workflows_cancelled`; counts reflect retained data and may
+decrease after explicit project deletion. User-facing worker lists only include workers observed
+on that user's tasks; operator Prometheus remains installation-wide behind its separate token.
+Do not use account email, reset tokens, JWTs, provider tokens or API keys as metric labels or log
+fields. Authentication delivery failures are sanitized and are not proof of successful email
+arrival. Provider deliverability must be checked through the configured provider.

@@ -1,0 +1,11 @@
+# Explicit test-only worker artifact. Never use this overlay for normal accounts.
+services:
+  kafka-init:
+    environment:
+      TASK_TYPES: TestRootA TestRootB TestJoin TestFollowup TestFinish BenchmarkTask
+  worker:
+    build: {context: ., target: verification-worker}
+  worker-2:
+    build: {context: ., target: verification-worker}
+  load-worker:
+    build: {context: ., target: verification-worker}

@@ -1,0 +1,19 @@
+# Local testing only: real SMTP delivery to a private mail catcher.
+# Never deploy this override publicly; inbox access exposes verification/reset links.
+services:
+  backend:
+    environment:
+      EMAIL_PROVIDER: smtp
+      EMAIL_FROM: accounts@localhost.test
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USERNAME: ""
+      SMTP_PASSWORD: ""
+      SMTP_STARTTLS: "false"
+    depends_on:
+      mailpit:
+        condition: service_started
+  mailpit:
+    image: axllent/mailpit:v1.31.5
+    ports:
+      - "127.0.0.1:8025:8025"

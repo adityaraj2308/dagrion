@@ -94,3 +94,31 @@ The current local matrix is 10.30 / 24.00 / 58.94 tasks/s at 1 / 5 / 20 register
 That is a worker-count comparison, not a controlled code-version speedup. Six task partitions,
 DB work and coordination constrain scaling. See [benchmarks](BENCHMARKS.md) and
 [performance notes](PERFORMANCE_NOTES.md); profiling is required before assigning causal shares.
+
+## Account and resource consistency boundaries
+
+V4 adds database-backed sessions, hashed account tokens, provider identities and resource archive
+metadata. Account operations lock the user row before consuming tokens or revoking sessions.
+A JWT is valid only while its unexpired session row exists. OAuth uses an isolated browser state
+session; the application session is created through a short-lived one-time handoff.
+
+Project ownership is resolved through definition/version/run/task ancestry. Project API keys
+cannot administer accounts or owner-only key/deletion/archive operations. Worker listing derives
+visibility from the caller's owned attempts; Kafka/fleet infrastructure remains trusted and shared.
+
+Project deletion locks the project, rejects active workflows and removes references in dependency
+order, including cyclic current-attempt links, outbox entries, idempotency rows and schedule rows.
+It is transactional; deletion does not undo broker history or external effects. Account deletion
+applies the same operation to all owned projects. No applied V1–V3 migration is rewritten.
+V5 checks active-project state under a shared project lock for new runs/definitions/schedules;
+archiving serializes with those submissions, preserves active work and disables recurring schedules.
+Version archive is visibility metadata only, not a mutation of published task definitions.
+
+## Account profile and console ownership
+
+V6 adds nullable app_user.full_name for compatibility with existing and OAuth accounts. New
+email/password registration requires a trimmed full name; account-scoped PATCH /api/auth/me
+updates it without changing sessions or orchestration state. The console uses a route/project
+boundary and distinct component keys: API keys and project settings cannot share an identity.
+Polling replaces resource data, never stores JSX, and cleans timers on route changes. Account
+Settings and platform worker observations are independent of the project selector.

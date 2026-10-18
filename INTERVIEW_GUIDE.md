@@ -209,16 +209,17 @@ process; splitting code/deployment further only helps if it removes a measured r
 
 - At-least-once effects with explicit application idempotency rather than an unverifiable promise.
 - Per-workflow serialization for clear cancellation/fan-in/capacity races.
-- A shared trusted worker fleet and local development authentication rather than tenant sandboxing.
+- A shared trusted worker fleet and revocable user sessions rather than tenant sandboxing.
 - Single DB/broker Compose topology, no HA claim or recovery SLO.
 - Cooperative cancellation, finite deadlines and in-memory result buffering.
 - Retained-history SQL metrics, fixed-interval schedule coalescing and bounded drains rather than
   a large scheduling/analytics platform.
 
-## A credible live demo
+## A credible walkthrough
 
-Start the documented stack, run readiness and launch the example. Explain its parallel roots,
-intentional transient payment failure, retry and downstream progression. Inspect one attempt's
-worker/session and timestamps. Explain replay's new effect keys before using it. If time allows,
-run the supplied failure-injection flow on a disposable stack and discuss observed behavior.
-Never present a static mockup, a prerecorded claim or a planned test as a live successful run.
+Start the documented stack and readiness check. Register a real account, create a project and
+publish a small DAG for compatible worker task types. Explain parallel roots and dependency
+progression using the definition you supplied. Inspect attempts, ownership and timestamps.
+For recovery, use the explicit verification overlay on a separate disposable stack; explain
+that injected faults are test fixtures excluded from normal workers. Never represent a mockup,
+a planned check or a static screenshot as a successful live execution.

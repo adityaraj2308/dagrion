@@ -18,3 +18,14 @@ WORKDIR /app
 COPY --from=build /src/workers/java/build/libs/*.jar /app/app.jar
 USER 10001
 ENTRYPOINT ["java","-jar","/app/app.jar"]
+
+FROM build AS verification-build
+RUN gradle --no-daemon :workers:java:verificationJar
+FROM eclipse-temurin:21-jre AS verification-worker
+WORKDIR /app
+COPY --from=verification-build /src/workers/java/build/libs/*-verification.jar /app/app.jar
+USER 10001
+ENTRYPOINT ["java","-jar","/app/app.jar"]
+
+# A plain docker build still yields the normal worker, never fault fixtures.
+FROM worker AS default-worker

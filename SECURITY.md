@@ -1,55 +1,96 @@
-# Security and operational boundaries
+# Security and deployment boundaries
 
-Dagrion's default deployment is a trusted, single-host development stack. It is designed
-for a reproducible engineering demonstration, not an internet-facing multi-tenant service.
-This review is a source/configuration audit, not a penetration test or a vulnerability scan.
+Dagrion has user-owned projects and a trusted shared worker fleet. It is not a sandbox for
+untrusted tenant worker code. Authentication and project ownership are separate from fleet
+credentials and broker access.
 
-## Controls present
-
-- Generated DB/JWT/worker secrets; no shipped account/password. `init-env.py` creates `.env`
-  exclusively with owner-only POSIX permissions and refuses overwrites. `.env`, `.runtime`,
-  local credentials and build output are ignored by Git and Docker contexts.
-- BCrypt account passwords; expiring issuer-validated HMAC JWTs. The dashboard uses
-  sessionStorage, clears token/password/project data on sign-out, and never embeds worker secrets.
-- Project access is checked server-side for runs, definitions, attempts and metrics. API keys
-  are project-scoped, stored as SHA-256 hashes, and shown only at creation. Key creation/revocation
-  requires the project owner. The dashboard hides newly created keys on project/page changes.
-- Worker-only routes require the shared fleet credential; attempt/session/deadline checks then
-  enforce ownership. Workers are trusted application processes, not sandboxed tenant code.
-- Parameterized JDBC queries; validated identifiers/DAGs, bounded task counts/retries and 64 KiB
-  application input/output limits. Nginx limits proxied request bodies to 128 KiB.
-- Safe client error responses, explicit 401/403/404/409 handling and per-instance IP rate limits.
-  Health/API documentation are public; Prometheus requires a separate metrics token.
-- Exposed Compose ports bind to loopback. DB and Kafka are internal. Java runtime images use
-  UID 10001. The frontend adds no-store, nosniff, frame protection, referrer policy and a same-origin
-  Content Security Policy; no third-party fonts/scripts are required.
-- No permissive cross-origin policy is configured. Production and Vite dev proxy use same-origin
-  `/api` access. CSRF is disabled for stateless header credentials, not cookie sessions.
-
-## Deliberately unresolved
-
-| Boundary | Limitation / deployment requirement |
+| Boundary | Enforcement |
 |---|---|
-| Registration / identity | Self-service registration, no verification, password reset, MFA or roles. Restrict access before exposing the stack. |
-| Global fleet | Any signed-in user can list global worker IDs/capabilities; project API keys cannot. This is an operator demo, not private tenant fleet isolation. |
-| Worker secret | One trusted fleet credential, no per-worker certificate/ACL. Rotate carefully; sessions are not authentication secrets. |
-| Browser JWT | sessionStorage is readable by injected JavaScript; CSP reduces exposure but does not make XSS harmless. No automatic refresh flow. |
-| Transport | HTTP and plaintext inter-container Kafka; no TLS/SASL/ACL deployment by default. Keep it on a trusted host/network. |
-| Rate limiting | In-memory, per backend instance/source address. Nginx clients share a backend source IP. No distributed quota or trusted forwarded-IP design. |
-| Direct API port | Port 8080 bypasses Nginx's 128 KiB transport limit/CSP. Domain input/output validation still applies; enforce edge/body limits when deploying. |
-| Logs and outputs | Handler exception strings and stored payloads can contain application data. Sanitize at source and restrict log/database access. No claim of universal redaction. |
-| Containers / availability | Local single-broker Kafka, one DB, no resource budgets, HA/PITR drills or orchestration policy. Nginx follows its stock container privilege model. |
-| Dependencies | Versions/lockfile exist; no online advisory audit was executable in this environment. Do not describe dependencies as vulnerability-free. |
+| Passwords | BCrypt; no stored plaintext; minimum 10 characters, maximum 72 UTF-8 bytes; no preloaded credentials |
+| Sessions | Signed one-hour JWT plus live database session; logout/all/reset revocation |
+| Account links | SHA-256 token hashes, bounded expiry, transactional single use |
+| OAuth | Spring authorization-code flow with state/PKCE; verified provider email |
+| User resources | Project ownership checked through definition/version/run/task ancestry |
+| Project keys | Random 256-bit secret, SHA-256 hash only, shown once, owner revocation |
+| Worker protocol | Separate installation secret, current session and attempt fencing |
+| Worker listing | Only workers observed on the caller's owned project attempts |
+| Metrics | Project authorization for API; separate bearer token for operator scrape |
+| Bodies | Bounded backend request filter, including chunked bodies; nginx 128 KiB ceiling |
+| Networking | Default localhost UI/API binding; private PostgreSQL/Kafka Compose services |
 
-Prometheus/Grafana mount credential files from a private `.runtime` directory; files are
-readable inside the containers to accommodate their runtime users. Protect host ACLs on
-Windows separately: POSIX mode tests do not verify Windows ACLs. The load override increases
-API rate allowance and disables tracing; use it only on a disposable local benchmark stack.
+Secrets belong in ignored `.env` or deployment environment. `.env.example` contains empty secret
+placeholders. Do not place passwords, API keys, reset links, provider tokens or customer data in
+logs, task errors or output. Backend unexpected-error logging omits exception bodies. Application
+handlers remain responsible for sanitizing errors that they return; execution errors are visible
+to the project owner. Kafka/result/outbox data can contain workflow input/output: set retention,
+backup and storage-access policies accordingly.
 
-No concrete production credentials or private-key blocks were found by the final archive
-source scan. Fixture strings and SDK placeholders are not production credentials. A source
-scan does not establish that credentials were never present in Git history. Scan history and
-rotate any real exposed credential before publishing.
+CSRF is disabled for header-authenticated stateless API routes; OAuth uses its own state/session
+flow. No wildcard CORS is configured. Serve the UI/API on the same origin. nginx sets a restrictive
+CSP, frame denial, nosniff and no-store. TLS is required outside localhost. Configure secure OAuth
+session cookies and verified email before a public deployment.
 
-Report suspected issues privately to the repository owner through an available private
-channel; this archive does not invent a contact address or a disclosure service.
+## Configurable safeguards
+
+| Setting | Default / ceiling |
+|---|---|
+| `AUTH_RATE_PER_MINUTE` | 20 per validated client IP, all auth routes combined |
+| `API_RATE_PER_MINUTE` | 1,200 per validated client IP |
+| `MAX_REQUEST_BYTES` | 131,072; permitted 1,024–1,048,576 (nginx remains 128 KiB) |
+| `MAX_DAG_BYTES` | 120,000 |
+| `MAX_DAG_TASKS` | 200 |
+| `MAX_INPUT_BYTES` | 65,536 |
+| `MAX_RUN_CONCURRENCY` | 1,000; per-run default 16 |
+| `MAX_RUN_TIMEOUT_SECONDS` | 604,800; default 3,600 |
+
+Task timeout is bounded 1–3,600 seconds, attempts 1–20, priority -100–100 and delays at most one
+day. Run/dead-letter lists are capped at 100; other metadata lists are retained project records.
+Configurable DAG/input/run limits may lower the existing hard contract, not enlarge it. Avoid
+lowering limits below existing scheduled workload requirements without migrating those schedules.
+The rate limiter is in-process and fixed-window, not distributed. Trusted proxy requests use the validated forwarded client address; untrusted peers use their
+connection address. See the exact trust boundary below. OAuth provider initiation also needs ingress rate limits.
+
+## Accepted operational limits
+
+- No MFA, device/session inventory, brute-force distributed counter or enterprise roles.
+- Provider-link ownership trusts verified email and the identity provider; no domain-transfer policy.
+- Public signup has no CAPTCHA/email reputation service. Email request timing is not padded.
+- External delivery happens inside the account transaction; delivery/commit ambiguity is possible.
+- Worker secrets are installation-wide; workers can access broker payloads and trusted endpoints.
+  Per-project API ownership does not make the shared execution fleet a tenant sandbox.
+- Browser JWTs live in sessionStorage; XSS can access them. CSP and dependency review remain important.
+- Expired account tokens/sessions and operational history need a retention job at sustained traffic.
+- Deleting database records cannot erase existing Kafka records, backups or external effects.
+- Dependency declarations/lockfiles are pinned; no claim of a fresh vulnerability-database audit is made.
+
+Before hosting, complete real provider tests, TLS/ingress review, backup/restore rehearsal and all
+Java/PostgreSQL/distributed regression gates. Do not infer production readiness from local tests.
+
+## Trusted forwarding and client rate-limit identity
+
+Spring uses `server.forward-headers-strategy=native`: Tomcat's RemoteIpValve rewrites the
+servlet peer address and scheme **before** the authentication/rate-limit filter. No application
+code reads X-Forwarded-For, and no ForwardedHeaderFilter is installed. Standalone startup uses
+`TRUSTED_PROXY_REGEX=(?!)` (trust nobody). Never replace this with a broad private-network regex.
+
+Compose puts Nginx and the API on a dedicated `172.30.98.0/29` network. Nginx has `172.30.98.2`,
+the API has `172.30.98.3`, and the API trusts exactly the former. Nginx is not on the database/
+worker network. It **overwrites** X-Forwarded-For with its connection peer and X-Forwarded-Proto
+with its own scheme, and strips alternative Forwarded/host/port/real-IP headers. Direct requests
+to the localhost backend port remain untrusted, including requests carrying forged headers.
+Separate legitimate proxy clients therefore use separate existing rate-limit buckets; changing
+an arbitrary header on a direct connection does not rotate the bucket. Limits are unchanged.
+
+For HTTPS, terminate TLS at this Nginx and enable secure OAuth cookies. If an external load
+balancer terminates TLS instead, explicitly configure Nginx's real-IP module to trust only that
+balancer's exact addresses and firewall Nginx from other upstream paths. Derive the scheme only
+from that verified hop; do not pass arbitrary client X-Forwarded-Proto. Adjust the deployment
+configuration deliberately and rerun spoofing tests. A NAT or Docker Desktop gateway can collapse
+multiple connections to one source address before Nginx; headers cannot safely recover identities
+lost at that network boundary. Configure the actual ingress topology accordingly.
+
+If this subnet overlaps a host/VPN network, change the proxy subnet, both static addresses and
+the exact backend regex together. Do not attach untrusted containers to the proxy network or
+publish the backend publicly. Proxy trust is based on network peer identity, not a shared header
+secret. Rate limits remain per backend process; multi-replica public hosting also needs consistent
+ingress enforcement. OAuth initiation is still subject to provider/ingress abuse controls.

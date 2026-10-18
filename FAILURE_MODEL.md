@@ -64,3 +64,16 @@ ordering checks remain active, and historical invalid samples are not rewritten 
 The owner-verified final intermediate matrix completed all 10,000 tasks in each worker-count
 cell with zero workflow failures and zero invalid attempt ordering. That evidence does not
 replace fault-injection testing or prove that external effects executed exactly once.
+
+## Account and administration failures
+
+Email delivery and database commit are not atomic. The delivery adapter sanitizes failures; a
+link sent before a failed commit may be invalid, so request a fresh link. Repeated reset requests
+replace the previous token. Successful reset/change invalidates all application sessions.
+OAuth provider failures return to the login screen without creating a session. Missing provider
+credentials do not block core application startup.
+
+Resource deletion refuses active runs and rolls back on any database error. It never silently
+abandons associated tasks. Archive hides a project and blocks new work, but already-active runs
+continue. Broker records and external effects survive database deletion according to their own
+retention/ownership model. Cancellation remains cooperative at the worker boundary.

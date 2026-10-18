@@ -119,3 +119,12 @@ negative historical observations, and expose sample/negative-sample counts in th
 Three stage aggregate queries replace nine percentile queries. This is a reporting correction,
 not a newly benchmarked engine optimization. The benchmark harness and execution semantics
 are unchanged in this final pass.
+
+## Account/product pass
+
+Session revocation now adds an indexed database lookup to each JWT request. API-key last-use
+updates are coalesced to at most once per minute per key (concurrent boundary requests can both
+update). Submission guards add a shared project lock to new run creation; archival/deletion take
+an exclusive lock. Normal independent submissions remain compatible. No new throughput is claimed
+for this candidate: rerun the existing matrix after functional gates, using the separate
+verification worker artifact. Retention-heavy dashboard queries remain an optimization target.
