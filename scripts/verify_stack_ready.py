@@ -5,7 +5,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-import demo
+import stack_fixtures
 
 
 def wait_ready(timeout=240, observability=False):
@@ -23,7 +23,7 @@ def wait_ready(timeout=240, observability=False):
             service = by_name.get(name, {})
             if service.get("State") != "running" or service.get("Health") not in (None, "", "healthy"):
                 pending.append(name)
-        urls = [demo.BASE + "/actuator/health", "http://127.0.0.1:3000"]
+        urls = [stack_fixtures.BASE + "/actuator/health", "http://127.0.0.1:3000"]
         if observability:
             urls += ["http://127.0.0.1:9090/-/ready", "http://127.0.0.1:3001/api/health",
                      "http://127.0.0.1:3200/ready", "http://127.0.0.1:13133/"]

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import time
 import urllib.error
-import demo
+import stack_fixtures
 
 
 def percentile(values, q):
@@ -164,17 +164,17 @@ def main():
         compose('up', '-d', 'backend', 'scheduler')
         from verify_stack_ready import wait_ready
         wait_ready()
-        project, _, _ = demo.setup()
+        project, _, _ = stack_fixtures.setup()
         report['project_id'] = project
-        definition = demo.api(f'/projects/{project}/definitions', {'name': 'benchmark'})['id']
-        version = demo.api(f'/definitions/{definition}/versions', {'tasks': [
+        definition = stack_fixtures.api(f'/projects/{project}/definitions', {'name': 'benchmark'})['id']
+        version = stack_fixtures.api(f'/definitions/{definition}/versions', {'tasks': [
             {'key': f't{i}', 'type': 'BenchmarkTask', 'dependsOn': [], 'timeoutSeconds': 120,
              'retry': {'maxAttempts': 3, 'initialDelay': 100, 'multiplier': 2, 'maxDelay': 1000, 'jitter': 0.2}}
             for i in range(args.tasks)]})['id']
         compose('stop', 'worker', 'worker-2')
         compose('--profile', 'load', 'up', '-d', '--scale', f'load-worker={args.workers}', 'load-worker')
         fleet_query = "select count(*) from worker where id like 'java-%' and status='ONLINE' and last_heartbeat>clock_timestamp()-interval '10 seconds'"
-        demo.wait_for(lambda: int(sql(fleet_query)) == args.workers, timeout=120, label='requested load-worker fleet')
+        stack_fixtures.wait_for(lambda: int(sql(fleet_query)) == args.workers, timeout=120, label='requested load-worker fleet')
         report['observed_workers_at_start'] = int(sql(fleet_query))
         started = time.monotonic()
         watch = ProgressWatch(started, args.stall_timeout)
@@ -184,7 +184,7 @@ def main():
         def submit(i):
             before = time.monotonic()
             try:
-                demo.api(f'/projects/{project}/runs',
+                stack_fixtures.api(f'/projects/{project}/runs',
                          {'versionId': version, 'input': {'delayMs': 0},
                           'timeoutSeconds': args.timeout, 'maxConcurrency': 100},
                          {'Idempotency-Key': f'load-{i}'})

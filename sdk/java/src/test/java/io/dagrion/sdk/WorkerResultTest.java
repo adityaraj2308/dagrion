@@ -24,7 +24,7 @@ class WorkerResultTest {
   @SuppressWarnings("unchecked")
   private void exercise(boolean failedSend) throws Exception {
     Worker worker = new Worker("test", "http://localhost", "secret", "localhost:9092", "test", 1);
-    worker.handler("Demo", context -> Map.of("ok", true));
+    worker.handler("TestTask", context -> Map.of("ok", true));
     MockProducer<String, String> producer = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
     if (failedSend) producer.close();
     Field producerField = Worker.class.getDeclaredField("producer");
@@ -34,7 +34,7 @@ class WorkerResultTest {
     Constructor<?> constructor = activeType.getDeclaredConstructor(JsonNode.class);
     constructor.setAccessible(true);
     Object active = constructor.newInstance(new ObjectMapper().readTree(
-        "{\"attemptId\":\"a\",\"taskRunId\":\"t\",\"type\":\"Demo\",\"input\":{}}"));
+        "{\"attemptId\":\"a\",\"taskRunId\":\"t\",\"type\":\"TestTask\",\"input\":{}}"));
     Field activeField = Worker.class.getDeclaredField("active");
     activeField.setAccessible(true);
     Map<String, Object> owned = (Map<String, Object>) activeField.get(worker);

@@ -8,8 +8,3 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-tasks.register('submitExample', JavaExec) {
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'io.dagrion.sdk.SubmitExample'
-    args((findProperty('exampleArgs') ?: '').split(' ').findAll { it })
-}

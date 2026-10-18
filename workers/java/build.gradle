@@ -7,4 +7,15 @@ dependencies {
  implementation 'ch.qos.logback:logback-classic'
  implementation 'net.logstash.logback:logstash-logback-encoder:8.1'
 }
-springBoot { mainClass = 'io.dagrion.worker.DemoWorker' }
+springBoot { mainClass = 'io.dagrion.worker.TaskWorker' }
+
+// Fault injection belongs to a separately built artifact, never the default worker.
+sourceSets { verification { java.srcDir 'src/verification/java' } }
+configurations { verificationImplementation.extendsFrom implementation; verificationRuntimeOnly.extendsFrom runtimeOnly }
+tasks.register('verificationJar', org.springframework.boot.gradle.tasks.bundling.BootJar) {
+ // Custom BootJar tasks do not inherit the main task's Java target convention.
+ targetJavaVersion = JavaVersion.VERSION_21
+ archiveClassifier = 'verification'
+ mainClass = 'io.dagrion.worker.VerificationWorker'
+ classpath = sourceSets.verification.runtimeClasspath
+}

@@ -1,5 +1,19 @@
 # Java and Python SDKs
 
+## Worker ownership: operator-managed infrastructure
+
+Dagrion uses model A: the installation operator deploys the shared worker fleet. Normal users
+create projects, publish workflows using supported task types, and submit runs. They do not
+register workers or retrieve `WORKER_SECRET`. Project API keys authorize application submission
+and inspection; they are not worker credentials. There is no project-scoped worker credential
+mechanism. The worker examples below are for installation operators and trusted handler authors.
+The operator supplies fleet credentials privately and controls Kafka access. Do not expose them
+through account settings, project APIs, documentation examples or browser builds.
+
+Request a new capability from the operator when the platform lacks a handler. This deliberate
+shared-fleet model preserves the existing session/lease/claim/result protocol.
+
+
 Both worker SDKs support arbitrary handler names matching `[A-Za-z0-9_-]{1,80}`. They own Kafka polling, database claim, process registration, task lease maintenance, result publication/republication, receipt polling, consumer offsets and graceful shutdown. Handlers own the external idempotency contract.
 
 ## Python worker
@@ -30,7 +44,7 @@ worker.run()
 
 `ctx.dependencies` contains direct parent outputs. `ctx.job['attempt']` is the attempt number. Return a JSON-serializable dict <=64 KiB. Ordinary exceptions retry; `NonRetryableError` dead-letters immediately. Call `check_lease()` between interruptible steps. Native calls that ignore cancellation may continue; isolate them in processes when necessary. SIGTERM drains for up to 25 seconds, but Python cannot forcibly terminate arbitrary running threads; the container grace period is the ultimate bound.
 
-`workers/python/examples.py` is runnable in the `python` Compose profile and demonstrates a real hashing/index pipeline plus simulated video processing. SQLite deduplication is transactionally local to the shared demo file, not a substitute for a multi-host production datastore.
+`workers/python/worker.py` runs in the `python` Compose profile. Its real `Sha256Text` handler validates a text field and returns its UTF-8 SHA-256 digest. It creates no workflows or accounts.
 
 ## Python application client
 
@@ -60,25 +74,18 @@ worker.handler("Normalize", context -> {
 worker.run();
 ```
 
-Use `context.idempotencyKey()` for external deduplication. The e-commerce application at `workers/java` now registers handlers through this generic SDK; the platform contains no five-type whitelist. The client/worker know the shared wire protocol; application handlers do not need Kafka APIs.
+Use `context.idempotencyKey()` for external deduplication. The worker at `workers/java` registers `Sha256Text` through this generic SDK; the platform has no task-type whitelist. The client/worker know the shared wire protocol; application handlers do not need Kafka APIs.
 
 ## Java application client
 
 ```java
 DagrionClient client = new DagrionClient("http://localhost:8080", System.getenv("DAGRION_API_KEY"));
-UUID run = client.submit(projectId, versionId, Map.of("orderId", "order-1"), "order-1-fulfillment");
+UUID run = client.submit(projectId, versionId, inputPayload, submissionKey);
 System.out.println(client.status(run));
 client.cancel(run);
 ```
 
 `DagrionClient.login` authenticates; `bearer` accepts an existing JWT. `define` / `publish` create definitions/versions. `request` exposes additional REST operations without waiting for convenience methods. `ApiException.status` distinguishes authorization, validation, conflict and rate limits. Tokens expire; applications must refresh credentials by logging in again. No automatic non-idempotent retry is hidden in the client.
-
-Runnable submit example:
-
-```sh
-export DAGRION_API_KEY='your-project-key'
-./gradlew :sdk:java:submitExample -PexampleArgs='PROJECT_UUID VERSION_UUID order-1 stable-key'
-```
 
 ## Deployment and operational contract
 
@@ -93,3 +100,25 @@ Limits: no circuit breaker, provider retry wrapper, token refresh service, per-h
 Both workers recheck capacity after Kafka polling; buffered records delivered across a pause/rebalance are sought back without claiming or committing. Handler exceptions become failure results; lease/result HTTP failures retain pending work for subsequent maintenance. Kafka publication does not release ownership. Python shutdown snapshots active work under its lock before cooperative cancellation. Java shutdown marks outstanding contexts lost and closes transports even if shutdown is interrupted. Startup transport failure closes an already-created consumer.
 
 Broker clients perform their native reconnects. An unhandled poll/claim/commit failure exits the worker; Compose restarts it and leases recover abandoned work. This is process-level recovery, not an unlimited in-process retry guarantee. Maintenance is sequential per worker, so high concurrency combined with slow HTTP/broker calls can still outlast leases; tune concurrency and measure under outages. Backend receipts and attempt fencing protect stored state, but external effects still require idempotency.
+
+## Wire envelopes and task lifecycle
+
+A dispatch carries `attemptId`, `taskRunId`, `runId`, `taskKey`, `type`, `attempt`,
+`idempotencyKey`, `input` and `dependencies` (a map of direct-parent task keys to outputs).
+The worker registers its supported types and a fresh process session, consumes the matching
+`dagrion.tasks.<type>` topics, then asks the backend to claim the attempt. A Kafka message alone
+is not authority to execute. Use matching consumer groups for replicas of the same capability.
+
+On completion the SDK publishes `attemptId`, `workerId`, `sessionId`, `success`, `output`,
+`error` and `retryable` to the results topic. Output must be a JSON object within 64 KiB. The SDK
+continues lease renewal/result publication until it observes a database receipt or loses its
+attempt. Heartbeats run roughly every three seconds; execution leases are 15 seconds and worker
+offline detection uses a 30-second threshold. Task deadlines and workflow deadlines independently
+bound execution. Do not equate attempt number with execution retry budget: unclaimed redispatch
+reuses an attempt, while actual claims consume execution budget.
+
+The normal Java and Python workers implement the same pure `Sha256Text` handler. For custom
+side effects, build your own handler and atomically deduplicate by the stable effect key in the
+destination system. A crash after an external effect but before a durable result can execute the
+handler again. Do not use attempt ID as your external effect key. Replay intentionally receives
+a new task-run/effect key and may repeat previously successful effects.

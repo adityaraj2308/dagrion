@@ -1,6 +1,6 @@
 """Reproducible local-only fault suite. Requires the Compose stack and Docker CLI."""
 
-import demo
+import stack_fixtures
 import json
 import os
 import shutil
@@ -107,26 +107,26 @@ def main():
 
     wait_ready()
 
-    project, version, _ = demo.setup()
+    project, version, _ = stack_fixtures.setup()
 
-    run = demo.start(project, version, delayMs=8000)
+    run = stack_fixtures.start(project, version, delayMs=8000)
 
     def running_task():
         return next(
             (
                 t
-                for t in demo.api('/runs/' + run)['tasks']
+                for t in stack_fixtures.api('/runs/' + run)['tasks']
                 if t['status'] == 'RUNNING'
             ),
             None
         )
 
-    task = demo.wait_for(
+    task = stack_fixtures.wait_for(
         running_task,
         label='running task'
     )
 
-    attempt = demo.api(
+    attempt = stack_fixtures.api(
         '/tasks/' + task['id'] + '/attempts'
     )[-1]
 
@@ -148,13 +148,13 @@ def main():
         'dagrion.tasks.' + task['task_key']
     )
 
-    demo.wait_for(
-        lambda: demo.api('/runs/' + run)['status'] == 'SUCCEEDED',
+    stack_fixtures.wait_for(
+        lambda: stack_fixtures.api('/runs/' + run)['status'] == 'SUCCEEDED',
         label='duplicate dispatch success'
     )
 
     assert len(
-        demo.api('/tasks/' + task['id'] + '/attempts')
+        stack_fixtures.api('/tasks/' + task['id'] + '/attempts')
     ) == 1
 
     result = {
@@ -178,21 +178,21 @@ def main():
 
     kafka('{malformed')
 
-    demo.wait_for(
+    stack_fixtures.wait_for(
         lambda: int(
             sql('select count(*) from rejected_result')
         ) > int(before),
         label='malformed quarantine'
     )
 
-    demo.wait_for(
+    stack_fixtures.wait_for(
         consumed_results,
         label='duplicate result consumption'
     )
 
     assert not any(
         t.get('output', {}).get('stale')
-        for t in demo.api('/runs/' + run)['tasks']
+        for t in stack_fixtures.api('/runs/' + run)['tasks']
     )
 
     print(
@@ -209,7 +209,7 @@ def main():
     )
 
     try:
-        waiting = demo.start(
+        waiting = stack_fixtures.start(
             project,
             version,
             delayMs=200
@@ -217,7 +217,7 @@ def main():
 
         assert all(
             t['status'] == 'PENDING'
-            for t in demo.api('/runs/' + waiting)['tasks']
+            for t in stack_fixtures.api('/runs/' + waiting)['tasks']
         )
 
     finally:
@@ -226,8 +226,8 @@ def main():
             'scheduler'
         )
 
-    demo.wait_for(
-        lambda: demo.api('/runs/' + waiting)['status'] == 'SUCCEEDED',
+    stack_fixtures.wait_for(
+        lambda: stack_fixtures.api('/runs/' + waiting)['status'] == 'SUCCEEDED',
         label='scheduler recovery'
     )
 
@@ -237,14 +237,14 @@ def main():
     )
 
     # Slow task exhausts a short per-attempt execution deadline.
-    definition = demo.api(
+    definition = stack_fixtures.api(
         f'/projects/{project}/definitions',
         {
             'name': 'timeout-' + str(uuid.uuid4())
         }
     )['id']
 
-    timed = demo.api(
+    timed = stack_fixtures.api(
         f'/definitions/{definition}/versions',
         {
             'tasks': [
@@ -265,22 +265,22 @@ def main():
         }
     )['id']
 
-    timed_run = demo.start(
+    timed_run = stack_fixtures.start(
         project,
         timed,
         delayMs=4000
     )
 
-    demo.wait_for(
-        lambda: demo.api('/runs/' + timed_run)['status'] == 'FAILED',
+    stack_fixtures.wait_for(
+        lambda: stack_fixtures.api('/runs/' + timed_run)['status'] == 'FAILED',
         label='task timeout budget'
     )
 
-    timed_task = demo.api(
+    timed_task = stack_fixtures.api(
         '/runs/' + timed_run
     )['tasks'][0]
 
-    attempts = demo.api(
+    attempts = stack_fixtures.api(
         '/tasks/' + timed_task['id'] + '/attempts'
     )
 
@@ -313,13 +313,13 @@ def main():
         )
     )
 
-    demo.wait_for(
+    stack_fixtures.wait_for(
         consumed_results,
         label='stale result consumption'
     )
 
     assert (
-        demo.api('/runs/' + timed_run)['status']
+        stack_fixtures.api('/runs/' + timed_run)['status']
         == 'FAILED'
     )
 
